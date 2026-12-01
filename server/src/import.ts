@@ -66,7 +66,32 @@ const specs: readonly ImportSpec[] = [
   {
     sourceTable: "public.clientes",
     targetTable: "empresas",
-    select: `SELECT id, empresa, nome_fantasia, perfil_visita, endereco, bairro, cidade, uf, created_at, codigo, situacao, cep, valor, complemento, corte, venc, data_da_ultima_visita, pessoa, contato, grupo, obs_comercial, obs, cnpj, latitude, longitude, geocode_source, geocode_updated_at, instructions, visit_completed_vidas, visit_generated_at, vendedor, supervisor, categoria, dedupe_key, updated_at, deleted_at, reajuste_pct, competencia, regra_visita_observacao, vidas_qtde FROM public.clientes ORDER BY id`,
+    select: `
+      SELECT id, empresa, nome_fantasia, perfil_visita, endereco, bairro, cidade, uf, created_at,
+             codigo_normalizado AS codigo, situacao, cep, valor, complemento, corte, venc,
+             data_da_ultima_visita, pessoa, contato, grupo, obs_comercial, obs, cnpj, latitude,
+             longitude, geocode_source, geocode_updated_at, instructions, visit_completed_vidas,
+             visit_generated_at, vendedor, supervisor, categoria,
+             CASE
+               WHEN codigo_normalizado IS DISTINCT FROM codigo THEN
+                 lower(coalesce(codigo_normalizado, '')) || '|' ||
+                 lower(coalesce(empresa, '')) || '|' ||
+                 lower(coalesce(nome_fantasia, '')) || '|' ||
+                 lower(coalesce(obs, ''))
+               ELSE dedupe_key
+             END AS dedupe_key,
+             updated_at, deleted_at, reajuste_pct, competencia, regra_visita_observacao, vidas_qtde
+      FROM (
+        SELECT clientes.*,
+               CASE
+                 WHEN codigo IS NOT NULL AND btrim(codigo) ~ '[.][0-9]+$'
+                   THEN regexp_replace(btrim(codigo), '[.][0-9]+$', '')
+                 ELSE codigo
+               END AS codigo_normalizado
+        FROM public.clientes AS clientes
+      ) AS clientes_normalizados
+      ORDER BY id
+    `,
     count: "SELECT count(*)::text AS count FROM public.clientes",
     orderBy: "id",
     columns: ["id", "empresa", "nome_fantasia", "perfil_visita", "endereco", "bairro", "cidade", "uf", "created_at", "codigo", "situacao", "cep", "valor", "complemento", "corte", "venc", "data_da_ultima_visita", "pessoa", "contato", "grupo", "obs_comercial", "obs", "cnpj", "latitude", "longitude", "geocode_source", "geocode_updated_at", "instructions", "visit_completed_vidas", "visit_generated_at", "vendedor", "supervisor", "categoria", "dedupe_key", "updated_at", "deleted_at", "reajuste_pct", "competencia", "regra_visita_observacao", "vidas_qtde"],
