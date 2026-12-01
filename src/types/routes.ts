@@ -3,6 +3,7 @@
   name: string;
   date: string | null;
   assigned_to_user_id: string | null;
+  assigned_to_name?: string | null;
   created_by: string | null;
   created_at: string | null;
 };
