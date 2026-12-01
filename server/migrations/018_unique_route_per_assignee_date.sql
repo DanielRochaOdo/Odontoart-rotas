@@ -1,6 +1,7 @@
--- Keep one route per assigned user and date. Merge duplicate routes in a
--- deterministic order, preserve their visits and stops, and audit every
--- changed or removed record.
+-- Keep one route per assigned user and date. The earliest route by
+-- created_at/id is the keeper; source routes are concatenated in that order,
+-- with stops ordered by stop_order/id. For repeated companies with matching
+-- notes, keep the first stop and audit removed duplicates. Audit all changes.
 LOCK TABLE public.routes IN SHARE ROW EXCLUSIVE MODE;
 LOCK TABLE public.route_stops IN SHARE ROW EXCLUSIVE MODE;
 LOCK TABLE public.visits IN SHARE ROW EXCLUSIVE MODE;
