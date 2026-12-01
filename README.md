@@ -3,22 +3,24 @@
 App web interno da Odontoart para gestao de agenda e rotas comerciais. Uso exclusivo da equipe Odontoart (sem cadastro publico).
 
 ## Stack
-- Vite + React + Tailwind
-- Supabase (Postgres + Auth + Storage + Edge Functions)
+- Frontend: Vite + React + Tailwind
+- Backend em migração: API Fastify e PostgreSQL nativos (`server/`)
 - Timezone padrao: America/Fortaleza
+
+O frontend nativo usa caminhos `/api/...` no mesmo origin; o servidor web precisa encaminhar esses caminhos à API Fastify. A migração ainda não está liberada para produção; mantenha o sistema atual em operação até a validação de staging e a janela final aprovada.
 
 ## Configuracao local
 1. Instale dependencias:
    - `npm install`
-2. Configure as variaveis de ambiente em `.env.local`:
-   - `VITE_SUPABASE_URL`
-   - `VITE_SUPABASE_ANON_KEY`
-   - `SUPABASE_URL` (para scripts)
-   - `SUPABASE_SERVICE_ROLE_KEY` (para scripts)
+2. Configure o ambiente da API seguindo `server/README.md`. As páginas usam caminhos `/api/...` no mesmo origin e não recebem credenciais Supabase no bundle do navegador.
 3. Suba o app:
    - `npm run dev`
 
-## Keepalive do Supabase Free
+## Operação Supabase durante a migração
+
+Os projetos Supabase atuais e suas funções permanecem intactos até a virada final. Scripts de migração e rotinas legadas ainda podem requerer credenciais Supabase em variáveis apenas de servidor; não exponha chaves de serviço em variáveis `VITE_*`.
+
+### Keepalive legado
 
 O repositorio possui um workflow diario em `.github/workflows/supabase-keepalive.yml` para manter o projeto Supabase Free ativo. Ele faz somente uma leitura minima, usando a chave publica `anon`, na tabela dedicada `supabase_keepalive`.
 

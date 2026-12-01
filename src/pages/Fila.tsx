@@ -8,9 +8,7 @@ import {
   fetchFilaControls,
   fetchFilaSettings,
   generateFilaCountdownEvents,
-  isMissingFilaBackendError,
   reconcileFilaEmpresaByCodigo,
-  syncFilaAutoRegistration,
   updateFilaSettings,
   type FilaControlRow,
   type FilaState,
@@ -92,7 +90,6 @@ export default function Fila() {
   const canManage = role === "SUPERVISOR" || role === "ASSISTENTE";
 
   const [loading, setLoading] = useState(true);
-  const [unavailable, setUnavailable] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [rows, setRows] = useState<FilaControlRow[]>([]);
   const [summaryRows, setSummaryRows] = useState<FilaControlRow[]>([]);
@@ -113,7 +110,6 @@ export default function Fila() {
 
   const [waitingDraftByEmpresa, setWaitingDraftByEmpresa] = useState<Record<string, string>>({});
   const loadRequestSeqRef = useRef(0);
-  const initialMaintenanceRef = useRef(false);
 
   const loadData = useCallback(async () => {
     if (!canManage) return;
@@ -127,24 +123,13 @@ export default function Fila() {
         fetchFilaControls(),
       ]);
       if (requestSeq !== loadRequestSeqRef.current) return;
-      if (settingsRow) {
-        setDefaultWaitingDaysInput(String(settingsRow.default_waiting_days));
-        setReminderDaysInput(settingsRow.reminder_days.join(","));
-      }
+      setDefaultWaitingDaysInput(String(settingsRow.default_waiting_days));
+      setReminderDaysInput(settingsRow.reminder_days.join(","));
       setRows(filteredControlRows);
       setSummaryRows(summaryControlRows);
-      setUnavailable(false);
     } catch (err) {
       if (requestSeq !== loadRequestSeqRef.current) return;
-      const maybeError = err as { code?: string; message?: string };
-      if (isMissingFilaBackendError(maybeError)) {
-        setUnavailable(true);
-        setRows([]);
-        setSummaryRows([]);
-        setError(null);
-        return;
-      }
-      setError(maybeError.message ?? "Erro ao carregar modulo fila.");
+      setError(err instanceof Error ? err.message : String(err));
     } finally {
       if (requestSeq === loadRequestSeqRef.current) {
         setLoading(false);
@@ -158,48 +143,16 @@ export default function Fila() {
     searchMode !== appliedSearchMode ||
     stateFilter !== appliedStateFilter;
 
-  const runMaintenance = useCallback(
-    async (options?: { force?: boolean; reconcileByCode?: string | null }) => {
-      if (!canManage) return;
-      const shouldForce = Boolean(options?.force);
-      const reconcileByCode = (options?.reconcileByCode ?? "").trim();
-
-      await syncFilaAutoRegistration({
-        minIntervalMs: shouldForce ? 0 : undefined,
-        maxCandidates: shouldForce ? 500 : undefined,
-        maxRegistrations: shouldForce ? 200 : undefined,
-        reconcileExisting: shouldForce,
-      });
-
-      if (reconcileByCode) {
-        await reconcileFilaEmpresaByCodigo(reconcileByCode);
-      }
-
-      await generateFilaCountdownEvents();
-    },
-    [canManage],
-  );
+  const runMaintenance = useCallback(async (options?: { reconcileByCode?: string | null }) => {
+    if (!canManage) return;
+    const codigo = options?.reconcileByCode?.trim();
+    if (codigo) await reconcileFilaEmpresaByCodigo(codigo);
+    await generateFilaCountdownEvents();
+  }, [canManage]);
 
   useEffect(() => {
     void loadData();
   }, [loadData]);
-
-  useEffect(() => {
-    if (!canManage) {
-      initialMaintenanceRef.current = false;
-      return;
-    }
-    if (initialMaintenanceRef.current) return;
-    initialMaintenanceRef.current = true;
-
-    void (async () => {
-      try {
-        await runMaintenance();
-      } catch {
-        // A manutencao automatica nao pode impedir o carregamento da tela.
-      }
-    })();
-  }, [canManage, loadData, runMaintenance]);
 
   const pendingCount = useMemo(
     () => summaryRows.filter((row) => row.effective_state === "PENDING_WAIT").length,
@@ -278,14 +231,6 @@ export default function Fila() {
     );
   }
 
-  if (unavailable) {
-    return (
-      <div className="rounded-2xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 md:p-6">
-        Modulo Fila indisponivel. Aplique a migration do banco para habilitar este recurso.
-      </div>
-    );
-  }
-
   return (
     <div className="rotas-fila-v2 space-y-4 md:space-y-5">
       <header className="rotas-fila-v2-hero rounded-3xl border border-sea/15 bg-white/95 p-3 shadow-card sm:p-4 md:p-5">
@@ -357,12 +302,13 @@ export default function Fila() {
             type="button"
             onClick={() => {
               void (async () => {
-                await loadData();
-                await runMaintenance({
-                  force: true,
-                  reconcileByCode: appliedSearchMode === "codigo" ? appliedSearch : null,
-                });
-                await loadData();
+                setError(null);
+                try {
+                  await runMaintenance({ reconcileByCode: appliedSearchMode === "codigo" ? appliedSearch : null });
+                  await loadData();
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : String(err));
+                }
               })();
             }}
             className="inline-flex items-center gap-2 rounded-lg border border-sea/25 bg-white px-3 py-1.5 text-xs font-semibold text-ink hover:border-sea"

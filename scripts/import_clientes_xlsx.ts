@@ -198,7 +198,7 @@ const normalizeText = (value: RawCell) => {
   return String(value).trim();
 };
 
-const normalizeCodigo = (value: string) => value.replace(/\.0+$/, "").trim();
+const normalizeCodigo = (value: string) => value.replace(/\.\d+$/, "").trim();
 
 const HEADER_MAP: Record<string, keyof ImportPayload | "obs_col_c"> = {
   codigo: "codigo",

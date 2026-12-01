@@ -1,4 +1,4 @@
-import { supabase } from "./supabase";
+import { deleteNativeApi, getNativeApi, postNativeApi } from "./nativeApi";
 
 export type LocalAction = {
   id: string;
@@ -54,43 +54,33 @@ export const getLocalActions = () => actionsCache;
 export const getLocalActionCompletions = () => completionsCache;
 
 export const refreshLocalActions = async () => {
-  const { data, error } = await supabase
-    .from("route_actions")
-    .select("id, start_date, end_date, notes, active, created_at")
-    .order("start_date", { ascending: true });
-  if (error) throw error;
-  actionsCache = ((data ?? []) as Record<string, unknown>[]).map(mapAction);
+  const result = await getNativeApi<{ data: Record<string, unknown>[] }>("/api/route-actions");
+  actionsCache = result.data.map(mapAction);
   notify();
   return actionsCache;
 };
 
 export const refreshLocalActionCompletions = async () => {
-  const { data, error } = await supabase
-    .from("route_action_completions")
-    .select("id, action_id, route_date, vendor_user_id, vendor_name, company_name, completed, reason, completed_at")
-    .order("route_date", { ascending: true });
-  if (error) throw error;
-  completionsCache = ((data ?? []) as Record<string, unknown>[]).map(mapCompletion);
+  const result = await getNativeApi<{ data: Record<string, unknown>[] }>("/api/route-actions/completions");
+  completionsCache = result.data.map(mapCompletion);
   notify();
   return completionsCache;
 };
 
 export const saveLocalAction = async (payload: Pick<LocalAction, "startDate" | "endDate" | "notes">) => {
-  const { data, error } = await supabase
-    .from("route_actions")
-    .insert({ start_date: payload.startDate, end_date: payload.endDate, notes: payload.notes })
-    .select("id, start_date, end_date, notes, active, created_at")
-    .single();
-  if (error) throw error;
-  const action = mapAction(data as Record<string, unknown>);
+  const result = await postNativeApi<{ data: Record<string, unknown> }>("/api/route-actions", {
+    start_date: payload.startDate,
+    end_date: payload.endDate,
+    notes: payload.notes,
+  });
+  const action = mapAction(result.data);
   actionsCache = [...actionsCache, action];
   notify();
   return action;
 };
 
 export const deleteLocalAction = async (id: string) => {
-  const { error } = await supabase.from("route_actions").delete().eq("id", id);
-  if (error) throw error;
+  await deleteNativeApi(`/api/route-actions/${encodeURIComponent(id)}`);
   actionsCache = actionsCache.filter((action) => action.id !== id);
   completionsCache = completionsCache.filter((completion) => completion.actionId !== id);
   notify();
@@ -105,21 +95,15 @@ export const getLocalActionCompletion = (actionId: string, routeDate: string, ve
   ) ?? null;
 
 export const saveLocalActionCompletion = async (payload: Omit<LocalActionCompletion, "id" | "completedAt">) => {
-  const { data, error } = await supabase
-    .from("route_action_completions")
-    .upsert({
-      action_id: payload.actionId,
-      route_date: payload.routeDate,
-      vendor_user_id: payload.vendorUserId,
-      vendor_name: payload.vendorName || null,
-      company_name: payload.companyName || null,
-      completed: payload.completed,
-      reason: payload.reason || null,
-    }, { onConflict: "action_id,route_date,vendor_user_id" })
-    .select("id, action_id, route_date, vendor_user_id, vendor_name, company_name, completed, reason, completed_at")
-    .single();
-  if (error) throw error;
-  const completion = mapCompletion(data as Record<string, unknown>);
+  const result = await postNativeApi<{ data: Record<string, unknown> }>("/api/route-actions/completions", {
+    action_id: payload.actionId,
+    route_date: payload.routeDate,
+    vendor_name: payload.vendorName || null,
+    company_name: payload.companyName || null,
+    completed: payload.completed,
+    reason: payload.reason || null,
+  });
+  const completion = mapCompletion(result.data);
   completionsCache = [
     ...completionsCache.filter((item) => !(item.actionId === completion.actionId && item.routeDate === completion.routeDate && item.vendorUserId === completion.vendorUserId)),
     completion,

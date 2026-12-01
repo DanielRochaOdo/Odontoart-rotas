@@ -47,7 +47,7 @@ const normalizeHeader = (value: string) =>
 
 const normalizeCode = (value: RawCell) => {
   if (value === null || value === undefined) return "";
-  return String(value).replace(/\.0+$/, "").trim();
+  return String(value).replace(/\.\d+$/, "").trim();
 };
 
 const normalizeCategoryKey = (value: RawCell) =>

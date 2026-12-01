@@ -128,7 +128,7 @@ const authorizeKpiManager = async (req: Request) => {
 
 const nowIso = () => new Date().toISOString();
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-const normalizeCode = (value: unknown) => String(value ?? "").replace(/\.0+$/, "").trim();
+const normalizeCode = (value: unknown) => String(value ?? "").replace(/\.\d+$/, "").trim();
 
 const isIsoDate = (value: string) => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;

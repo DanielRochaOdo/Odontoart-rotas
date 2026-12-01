@@ -25,7 +25,7 @@ import {
   Droppable,
 } from "@hello-pangea/dnd";
 import { useSearchParams } from "react-router-dom";
-import { supabase } from "../lib/supabase";
+import { deleteNativeApi, getNativeApi, patchNativeApi, postNativeApi } from "../lib/nativeApi";
 import {
   getActiveLocalActionsForDate,
   getLocalActions,
@@ -37,12 +37,12 @@ import {
   type LocalAction,
 } from "../lib/localActions";
 import { useAuth } from "../context/AuthContext";
-import { fetchVendedores } from "../lib/agendaApi";
+import { fetchProfiles } from "../lib/routesApi";
 import { emitProfilesUpdated, onProfilesUpdated } from "../lib/profileEvents";
+import { fetchVendorRouteReleases, grantVendorRouteRelease, revokeVendorRouteRelease } from "../lib/vendorRouteReleasesApi";
 import {
   extractOdontoartPlanoValores,
   fetchEmpresaByEmpresaId,
-  fetchObservacaoComercialByEmpresaId,
   type OdontoartPlanoValor,
 } from "../lib/odontoartEmpresaApi";
 import { normalizeSearchText } from "../lib/textNormalize";
@@ -111,11 +111,37 @@ type VisitRow = {
   cliente?: ClienteCanonicalModalRow | null;
 };
 
-type VisitRowJoin = VisitRow & {
-  cliente?: VisitRow["cliente"] | VisitRow["cliente"][] | null;
-};
-const VISITS_FETCH_PAGE_SIZE = 1000;
 const VISITS_SELECTED_DAY_PAGE_SIZE = 250;
+
+const fetchNativeVisitsForDay = async (
+  startDate: string,
+  endDateExclusive: string,
+  assignedToUserId?: string,
+) => {
+  const visits: VisitRow[] = [];
+  let page = 1;
+  let expectedTotal: number | null = null;
+  while (true) {
+    const query = new URLSearchParams({
+      startDate,
+      endDateExclusive,
+      page: String(page),
+      pageSize: String(VISITS_SELECTED_DAY_PAGE_SIZE),
+    });
+    if (assignedToUserId) query.set("assignedToUserId", assignedToUserId);
+    const result = await getNativeApi<{ data: VisitRow[]; total: number }>(`/api/visits?${query.toString()}`);
+    if (expectedTotal !== null && result.total !== expectedTotal) {
+      throw new Error(`O total de visitas mudou durante a leitura: ${expectedTotal} para ${result.total}. Atualize a tela.`);
+    }
+    expectedTotal = result.total;
+    visits.push(...result.data);
+    if (visits.length >= result.total) return visits;
+    if (result.data.length < VISITS_SELECTED_DAY_PAGE_SIZE) {
+      throw new Error(`A consulta retornou ${visits.length} de ${result.total} visitas do dia.`);
+    }
+    page += 1;
+  }
+};
 
 const isVisitRegistered = (
   visit: Pick<VisitRow, "completed_at" | "completed_vidas" | "no_visit_reason">,
@@ -134,7 +160,7 @@ type VisitSupervisorRegisterRow = {
   contato: string | null;
 };
 
-type ClienteListRow = {
+type ClienteCanonicalModalRow = {
   id: string;
   codigo: string | null;
   empresa: string | null;
@@ -147,22 +173,15 @@ type ClienteListRow = {
   situacao: string | null;
   categoria: string | null;
   perfil_visita: string | null;
-  regra_visita_observacao?: string | null;
-};
-
-type ClienteDetailsRow = ClienteListRow & {
+  regra_visita_observacao: string | null;
   vidas_qtde: number | null;
   corte: number | null;
   venc: number | null;
   valor: number | null;
-  data_da_ultima_visita: string | null;
   pessoa: string | null;
   contato: string | null;
   obs_comercial: string | null;
-  complemento: string | null;
 };
-
-type ClienteCanonicalModalRow = ClienteDetailsRow;
 
 type PlanoValoresModalState = {
   codigo: string;
@@ -329,12 +348,6 @@ const extractVisitDateKey = (value: string | null | undefined) => {
 
 const normalize = (value: string | null) => normalizeSearchText(value);
 
-const CLIENTE_CANONICAL_MODAL_SELECT =
-  "id, codigo, vidas_qtde, corte, venc, valor, data_da_ultima_visita, empresa, pessoa, contato, obs_comercial, nome_fantasia, complemento, perfil_visita, situacao, categoria, regra_visita_observacao, endereco, bairro, cidade, uf";
-const CLIENTE_LIST_SELECT =
-  "id, codigo, empresa, nome_fantasia, endereco, complemento, bairro, cidade, uf, situacao, categoria, perfil_visita, regra_visita_observacao, vidas_qtde, pessoa, contato";
-const CLIENTE_DETAILS_SELECT = CLIENTE_CANONICAL_MODAL_SELECT;
-
 const formatCurrency = (value?: number | null) => {
   if (value === null || value === undefined) return "-";
   return new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(value);
@@ -372,11 +385,6 @@ const SHOW_VENDOR_LOCK_ICON = false;
 
 const isSupervisorVisitType = (value: string | null | undefined) =>
   value === VISIT_TYPE.SUPERVISOR_RELACIONAMENTO;
-
-const applyVendorVisitTypeScope = <TQuery,>(query: TQuery) =>
-  (query as TQuery & { or: (filters: string) => TQuery }).or(
-    `visit_type.eq.${VISIT_TYPE.VENDEDOR},visit_type.is.null`,
-  );
 
 const isMobileDevice = () => {
   if (typeof navigator === "undefined") return false;
@@ -484,8 +492,6 @@ export default function Visitas() {
   const initialActionsLoadRef = useRef<Promise<void> | null>(null);
   const suppressBootstrapActionNotificationsRef = useRef(false);
   const selectedDateKeyRef = useRef("");
-  const clientesLiteCacheRef = useRef(new Map<string, ClienteListRow>());
-  const clientesDetailsCacheRef = useRef(new Map<string, ClienteDetailsRow>());
   const pendingModalRestoreRef = useRef<{
     confirmVisitId: string | null;
     noVisit: { id: string; reason: string; observation: string } | null;
@@ -568,117 +574,6 @@ export default function Visitas() {
   const vendorGateResolved =
     !isVendor ||
     (routeGateStatus === "ready" && routeGateResolvedKey === routeGateKey && Boolean(maxVisibleDate));
-
-  const clearClientesCache = useCallback(() => {
-    clientesLiteCacheRef.current.clear();
-    clientesDetailsCacheRef.current.clear();
-  }, []);
-
-  const hydrateVisitsWithClientes = useCallback(async (rows: VisitRowJoin[], mode: "list" | "details") => {
-    const clienteIds = Array.from(
-      new Set(
-        rows
-          .map((item) => item.cliente_id)
-          .filter((value): value is string => Boolean(value)),
-      ),
-    );
-
-    const cache = mode === "details" ? clientesDetailsCacheRef.current : clientesLiteCacheRef.current;
-    const clientesById = new Map<string, ClienteListRow | ClienteDetailsRow>();
-    for (let index = 0; index < clienteIds.length; index += 500) {
-      const chunk = clienteIds.slice(index, index + 500).filter((id) => !cache.has(id));
-      if (chunk.length === 0) continue;
-      const query =
-        mode === "details"
-          ? supabase.from("clientes").select(CLIENTE_DETAILS_SELECT).in("id", chunk)
-          : supabase.from("clientes").select(CLIENTE_LIST_SELECT).in("id", chunk);
-      const { data: clientesChunk, error: clientesError } = await query;
-      if (clientesError) throw new Error(clientesError.message);
-      (clientesChunk ?? []).forEach((cliente) => {
-        const row = cliente as unknown as ClienteListRow | ClienteDetailsRow;
-        cache.set(row.id, row as ClienteListRow & ClienteDetailsRow);
-        clientesById.set(row.id, row);
-      });
-    }
-
-    const routeIds = Array.from(
-      new Set(
-        rows
-          .map((item) => item.route_id)
-          .filter((value): value is string => Boolean(value)),
-      ),
-    );
-    const routeStopByVisitKey = new Map<
-      string,
-      { id: string; stop_order: number | null }
-    >();
-    for (let index = 0; index < routeIds.length; index += 500) {
-      const chunk = routeIds.slice(index, index + 500);
-      const { data: routeStops, error: routeStopsError } = await supabase
-        .from("route_stops")
-        .select("id, route_id, cliente_id, stop_order")
-        .in("route_id", chunk)
-        .order("stop_order", { ascending: true, nullsFirst: false });
-      if (routeStopsError) throw new Error(routeStopsError.message);
-
-      (routeStops ?? []).forEach((stop) => {
-        if (!stop.route_id || !stop.cliente_id || !stop.id) return;
-        const key = `${stop.route_id}|${stop.cliente_id}`;
-        if (!routeStopByVisitKey.has(key)) {
-          routeStopByVisitKey.set(key, {
-            id: stop.id,
-            stop_order: stop.stop_order ?? null,
-          });
-        }
-      });
-    }
-
-    const agendaFromCliente = (cliente: ClienteListRow | ClienteDetailsRow): NonNullable<VisitRow["agenda"]> => ({
-      id: cliente.id,
-      empresa: cliente.empresa,
-      nome_fantasia: cliente.nome_fantasia,
-      cod_1: cliente.codigo,
-      corte: "corte" in cliente ? cliente.corte : null,
-      venc: "venc" in cliente ? cliente.venc : null,
-      valor: "valor" in cliente ? cliente.valor : null,
-      obs_contrato_1: "obs_comercial" in cliente ? cliente.obs_comercial : null,
-      pessoa: "pessoa" in cliente ? cliente.pessoa : null,
-      contato: "contato" in cliente ? cliente.contato : null,
-      instructions: null,
-      endereco: cliente.endereco,
-      complemento: "complemento" in cliente ? cliente.complemento : null,
-      bairro: cliente.bairro,
-      cidade: cliente.cidade,
-      uf: cliente.uf,
-      situacao: cliente.situacao,
-      categoria: cliente.categoria,
-      regra_visita_observacao: cliente.regra_visita_observacao ?? null,
-      perfil_visita: cliente.perfil_visita,
-      supervisor: null,
-      vidas_qtde:
-        "vidas_qtde" in cliente
-          ? cliente.vidas_qtde
-          : "quantidade_vidas" in (cliente as Record<string, unknown>)
-            ? ((cliente as Record<string, unknown>).quantidade_vidas as number | null)
-            : null,
-    });
-
-    return rows.map((row) => {
-      const item = row as VisitRowJoin;
-      const cliente = item.cliente_id ? clientesById.get(item.cliente_id) ?? cache.get(item.cliente_id) ?? null : null;
-      const routeStop =
-        item.route_id && item.cliente_id
-          ? routeStopByVisitKey.get(`${item.route_id}|${item.cliente_id}`)
-          : undefined;
-      return {
-        ...item,
-        route_stop_id: routeStop?.id ?? null,
-        route_stop_order: routeStop?.stop_order ?? null,
-        agenda: cliente ? agendaFromCliente(cliente) : null,
-        cliente,
-      };
-    }) as VisitRow[];
-  }, []);
 
   const invalidateDayDetailsCache = useCallback((dayKey?: string) => {
     if (!dayKey) {
@@ -932,6 +827,7 @@ export default function Visitas() {
   const [localActionSaving, setLocalActionSaving] = useState(false);
   const detailsObsRequestRef = useRef(0);
   const ignoreRealtimeRef = useRef(0);
+  const isInteractingRef = useRef(false);
   const isInteracting =
     Boolean(confirmVisit) ||
     Boolean(noVisit) ||
@@ -948,6 +844,7 @@ export default function Visitas() {
     detailsInstructionSaving ||
     addVendorsSaving ||
     vendorDashboardAccessSaving;
+  isInteractingRef.current = isInteracting;
   useEffect(() => {
     let active = true;
     // Ambas as consultas atualizam o cache e emitem evento. Durante o bootstrap
@@ -987,37 +884,23 @@ export default function Visitas() {
     if (!canManage) return;
     let active = true;
     setVendorsLoaded(false);
-    const loadVendors = () => {
-      fetchVendedores()
-        .then((data) => {
-          if (active) {
-            setVendors(data as VendorOption[]);
-            setVendorsLoaded(true);
-          }
-        })
-        .catch((err) => {
-          if (active) setVendorsLoaded(true);
-        });
-    };
-    const loadSupervisores = async () => {
-      const { data, error: supaError } = await supabase
-        .from("profiles")
-        .select("id, user_id, display_name")
-        .eq("role", "SUPERVISOR")
-        .order("display_name", { ascending: true });
-      if (!active) return;
-      if (supaError) {
-        setSupervisores([]);
-        return;
+    const loadProfiles = async () => {
+      try {
+        const profiles = await fetchProfiles();
+        if (!active) return;
+        setVendors(profiles.filter((item) => item.role === "VENDEDOR") as VendorOption[]);
+        setSupervisores(profiles
+          .filter((item) => item.role === "SUPERVISOR")
+          .map(({ id, user_id, display_name }) => ({ id, user_id, display_name })));
+        setVendorsLoaded(true);
+      } catch (err) {
+        if (!active) return;
+        setVendorsLoaded(false);
+        setError(err instanceof Error ? err.message : "Erro ao carregar perfis de rota.");
       }
-      setSupervisores(data ?? []);
     };
-    loadVendors();
-    loadSupervisores();
-    const unsubscribe = onProfilesUpdated(() => {
-      loadVendors();
-      loadSupervisores();
-    });
+    void loadProfiles();
+    const unsubscribe = onProfilesUpdated(() => void loadProfiles());
     return () => {
       active = false;
       unsubscribe();
@@ -1042,47 +925,34 @@ export default function Visitas() {
       const nextMonthYear = monthIndex === 11 ? year + 1 : year;
       const nextMonthIndex = monthIndex === 11 ? 0 : monthIndex + 1;
       const monthEndExclusive = toYmd(nextMonthYear, nextMonthIndex, 1);
-      const rpcAssignedToUserId =
+      const assignedToUserId =
         isVendor
           ? session?.user.id ?? null
           : canManage && selectedVendorId !== "all"
             ? selectedVendorId
             : null;
-      const rpcVisitType = isVendor ? VISIT_TYPE.VENDEDOR : null;
-
-      const { data: monthSummaryData, error: monthSummaryError } = await supabase.rpc(
-        "get_visits_month_summary_v1",
-        {
-          p_month_start: startDate,
-          p_month_end_exclusive: monthEndExclusive,
-          p_assigned_to_user_id: rpcAssignedToUserId,
-          p_visit_type: rpcVisitType,
-          p_completed_only: null,
-        },
-      );
+      const query = new URLSearchParams({ startDate, endDateExclusive: monthEndExclusive });
+      if (assignedToUserId) query.set("assignedToUserId", assignedToUserId);
+      if (isVendor) query.set("visitType", VISIT_TYPE.VENDEDOR);
+      const summary = await getNativeApi<{
+        data: Array<{ visit_day: string; total_visits: number }>;
+      }>(`/api/visits/month-summary?${query.toString()}`);
 
       if (!active) return;
 
-      if (monthSummaryError) {
-        setMonthSummaryCounts(new Map());
-        logPerfDuration("VISITAS_MONTH_SUMMARY", startedAt);
-        return;
-      }
-
       const summaryMap = new Map<string, number>();
-      (monthSummaryData ?? []).forEach((row: { visit_day?: string | null; total_visits?: number | null }) => {
-        const day = String((row as { visit_day?: string | null }).visit_day ?? "");
-        const total = Number((row as { total_visits?: number | null }).total_visits ?? 0);
-        if (!day) return;
-        summaryMap.set(day, total);
+      summary.data.forEach((row) => {
+        summaryMap.set(row.visit_day, row.total_visits);
       });
       setMonthSummaryCounts(summaryMap);
       logPerfDuration("VISITAS_MONTH_SUMMARY", startedAt);
     };
 
-    void loadMonthSummary().catch(() => {
+    void loadMonthSummary().catch((err) => {
       if (!active) return;
+      console.error("VISITAS_MONTH_SUMMARY_ERROR", err);
       setMonthSummaryCounts(new Map());
+      setError(err instanceof Error ? err.message : "Erro ao carregar o resumo de visitas.");
       logPerfDuration("VISITAS_MONTH_SUMMARY", startedAt);
     });
 
@@ -1115,89 +985,17 @@ export default function Visitas() {
       const year = currentMonth.getFullYear();
       const monthIndex = currentMonth.getMonth();
       const startDate = toYmd(year, monthIndex, 1);
-      const nextMonthYear = monthIndex === 11 ? year + 1 : year;
-      const nextMonthIndex = monthIndex === 11 ? 0 : monthIndex + 1;
-      const monthEndExclusive = toYmd(nextMonthYear, nextMonthIndex, 1);
-      const assigneeClauses = [
-        session?.user.id ? `assigned_to_user_id.eq.${session.user.id}` : null,
-        profile?.display_name ? `assigned_to_name.eq.${profile.display_name}` : null,
-        session?.user.email ? `assigned_to_name.eq.${session.user.email}` : null,
-      ].filter((value): value is string => Boolean(value));
-      const applyVendorVisitFilter = <TQuery,>(query: TQuery) => {
-        if (assigneeClauses.length > 1) {
-          return (query as TQuery & { or: (filters: string) => TQuery }).or(assigneeClauses.join(","));
-        }
-        if (assigneeClauses.length === 1 && assigneeClauses[0].startsWith("assigned_to_user_id.eq.")) {
-          return (query as TQuery & { eq: (column: string, value: string) => TQuery }).eq(
-            "assigned_to_user_id",
-            assigneeClauses[0].replace("assigned_to_user_id.eq.", ""),
-          );
-        }
-        if (assigneeClauses.length === 1 && assigneeClauses[0].startsWith("assigned_to_name.eq.")) {
-          return (query as TQuery & { eq: (column: string, value: string) => TQuery }).eq(
-            "assigned_to_name",
-            assigneeClauses[0].replace("assigned_to_name.eq.", ""),
-          );
-        }
-        return query;
-      };
-
-      const buildVisitsQuery = (rangeStart = startDate, rangeEnd = monthEndExclusive) => {
-        let query = supabase
-          .from("visits")
-          .select(
-            "id, cliente_id, visit_date, assigned_to_user_id, assigned_to_name, visit_type, supervisor_reason, register_mode, visit_time, perfil_visita, perfil_visita_opcoes, route_id, completed_at, completed_vidas, no_visit_reason, no_visit_observation, instructions, visit_supervisors(supervisor_user_id)",
-          )
-          .gte("visit_date", rangeStart)
-          .lt("visit_date", rangeEnd)
-          .order("visit_date", { ascending: true });
-
-        if (isVendor) {
-          query = applyVendorVisitTypeScope(query);
-          query = applyVendorVisitFilter(query);
-        }
-
-        return query;
-      };
-
       const selectedDayStart = selectedDate
         ? toYmd(selectedDate.getFullYear(), selectedDate.getMonth(), selectedDate.getDate())
         : startDate;
       const nextDay = addDays(new Date(`${selectedDayStart}T12:00:00`), 1);
       const selectedDayEndExclusive = toYmd(nextDay.getFullYear(), nextDay.getMonth(), nextDay.getDate());
-      const data: VisitRowJoin[] = [];
-      let from = 0;
-      let supaError: { message: string } | null = null;
       const selectedDayQueryStartedAt = performance.now();
-      while (true) {
-        const { data: pageVisits, error: pageError } = await buildVisitsQuery(
-          selectedDayStart,
-          selectedDayEndExclusive,
-        )
-          .range(from, from + VISITS_SELECTED_DAY_PAGE_SIZE - 1);
-        if (pageError) {
-          supaError = pageError;
-          break;
-        }
-        const page = (pageVisits ?? []) as VisitRowJoin[];
-        data.push(...page);
-        if (page.length < VISITS_SELECTED_DAY_PAGE_SIZE) break;
-        from += VISITS_SELECTED_DAY_PAGE_SIZE;
-      }
+      const data = await fetchNativeVisitsForDay(selectedDayStart, selectedDayEndExclusive);
       logPerfDuration("VISITAS_SELECTED_DAY_QUERY", selectedDayQueryStartedAt);
 
       if (!active) return;
-
-      if (supaError) {
-        setError(supaError.message);
-        setVisits([]);
-        setMonthSummaryCounts(new Map());
-      } else {
-        const hydrationStartedAt = performance.now();
-        const normalized = await hydrateVisitsWithClientes(data, "list");
-        logPerfDuration("VISITAS_CLIENTES_HYDRATION_LITE", hydrationStartedAt);
-        setVisits(normalized);
-      }
+      setVisits(data);
 
       if (!active) return;
       logPerfDuration("VISITAS_INITIAL_LOAD", startedAt);
@@ -1216,11 +1014,7 @@ export default function Visitas() {
     return () => {
       active = false;
     };
-  }, [dayLoadKey, hydrateVisitsWithClientes, isVendor, maxVisibleDate, routeGateKey, routeGateResolvedKey, routeGateStatus]);
-
-  useEffect(() => {
-    clearClientesCache();
-  }, [clearClientesCache, currentMonth, refreshKey]);
+  }, [dayLoadKey, isVendor, maxVisibleDate, routeGateKey, routeGateResolvedKey, routeGateStatus]);
 
   useEffect(() => {
     if (!isVendor) {
@@ -1240,89 +1034,17 @@ export default function Visitas() {
     const validateRouteGate = async () => {
       const startedAt = performance.now();
       try {
-        // Iniciar a verificacao SQL e a sincronizacao inicial das acoes em
-        // paralelo. Nao liberar a Agenda usando caches ainda incompletos.
-        const [{ data, error: gateError }] = await Promise.all([
-          supabase.rpc("vendor_agenda_visibility_state"),
-          initialActionsLoadRef.current ?? Promise.resolve(),
-        ]);
-        if (gateError) throw gateError;
-        const gateState = Array.isArray(data) ? data[0] : data;
-        const serverMaxDate = gateState?.max_visible_date
-          ? formatDateKey(String(gateState.max_visible_date))
-          : null;
-        if (!serverMaxDate) throw new Error("A validacao nao retornou um limite de acesso.");
-
-        let maxDate = serverMaxDate;
-        let blockReason = gateState?.block_message ? String(gateState.block_message) : null;
-
-        const assigneeClauses = [
-          session?.user.id ? "assigned_to_user_id.eq." + session.user.id : null,
-          profile?.display_name ? "assigned_to_name.eq." + profile.display_name : null,
-          session?.user.email ? "assigned_to_name.eq." + session.user.email : null,
-        ].filter((value): value is string => Boolean(value));
-        const todayKey = getDateKey(new Date());
-        let localBlockDate: string | null = null;
-        if (session?.user.id) {
-          const lastEligibleActionDate = getDateKey(addDays(new Date(`${maxDate}T12:00:00`), -1));
-          const activeActions = getLocalActions()
-            .filter((action) => action.active && action.startDate <= todayKey && action.startDate <= lastEligibleActionDate && action.endDate >= action.startDate)
-            .sort((left, right) => left.startDate.localeCompare(right.startDate));
-
-          for (const action of activeActions) {
-            if (localBlockDate && action.startDate >= localBlockDate) break;
-            const actionEndDate = [action.endDate, todayKey, lastEligibleActionDate]
-              .sort((left, right) => left.localeCompare(right))[0];
-            const actionStartDate = action.startDate;
-            if (actionStartDate > actionEndDate) continue;
-
-            for (let from = 0; ; from += VISITS_FETCH_PAGE_SIZE) {
-              let query = supabase
-                .from("visits")
-                .select("visit_date")
-                .gte("visit_date", actionStartDate)
-                .lte("visit_date", actionEndDate)
-                .order("visit_date", { ascending: true })
-                .order("id", { ascending: true });
-              if (localBlockDate) query = query.lt("visit_date", localBlockDate);
-              query = applyVendorVisitTypeScope(query);
-              if (assigneeClauses.length > 1) {
-                query = query.or(assigneeClauses.join(","));
-              } else if (session?.user.id) {
-                query = query.eq("assigned_to_user_id", session.user.id);
-              } else if (profile?.display_name) {
-                query = query.eq("assigned_to_name", profile.display_name);
-              }
-
-              const { data: routeRows, error: routeError } = await query.range(
-                from,
-                from + VISITS_FETCH_PAGE_SIZE - 1,
-              );
-              if (routeError) throw routeError;
-
-              const incompleteDate = (routeRows ?? [])
-                .map((row) => formatDateKey(row.visit_date))
-                .find((dateKey) => !getLocalActionCompletion(action.id, dateKey, session.user.id));
-              if (incompleteDate) {
-                localBlockDate = incompleteDate;
-                break;
-              }
-              if (!routeRows || routeRows.length < VISITS_FETCH_PAGE_SIZE) break;
-            }
-          }
-        }
-
-        if (localBlockDate && localBlockDate < maxDate) {
-          maxDate = localBlockDate;
-          blockReason = "Conclua as acoes da rota (" +
-            format(new Date(maxDate + "T12:00:00"), "dd/MM/yyyy") +
-            ") para liberar as proximas rotas.";
-        }
+        await initialActionsLoadRef.current;
+        const gateState = await getNativeApi<{
+          max_visible_date: string;
+          block_message: string | null;
+        }>("/api/visits/vendor-visibility");
+        const maxDate = formatDateKey(gateState.max_visible_date);
+        if (!maxDate) throw new Error("A validacao nativa nao retornou uma data limite.");
 
         if (!active) return;
         setMaxVisibleDate(maxDate);
-        // Manter o motivo visivel mesmo apos ajustar a data ao limite.
-        setBlockMessage(blockReason);
+        setBlockMessage(gateState.block_message);
         setRouteGateResolvedKey(routeGateKey);
         setRouteGateStatus("ready");
 
@@ -1353,7 +1075,7 @@ export default function Visitas() {
     return () => {
       active = false;
     };
-  }, [isVendor, profile?.display_name, routeGateKey, session?.user.email, session?.user.id]);
+  }, [isVendor, routeGateKey]);
 
   useEffect(() => {
     if (!isVendor) return;
@@ -1384,35 +1106,46 @@ export default function Visitas() {
   }, [isVendor]);
 
   useEffect(() => {
-    const monthStart = toYmd(currentMonth.getFullYear(), currentMonth.getMonth(), 1);
-    const nextMonth = currentMonth.getMonth() === 11
-      ? new Date(currentMonth.getFullYear() + 1, 0, 1)
-      : new Date(currentMonth.getFullYear(), currentMonth.getMonth() + 1, 1);
-    const monthEndExclusive = toYmd(nextMonth.getFullYear(), nextMonth.getMonth(), 1);
-    const channel = supabase
-      .channel(`visitas-month-updates-${monthStart}`)
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "visits" },
-        (payload) => {
-          if (ignoreRealtimeRef.current > 0) return;
-          const candidateDate =
-            (payload.new as { visit_date?: string | null } | null)?.visit_date ??
-            (payload.old as { visit_date?: string | null } | null)?.visit_date ??
-            null;
-          const key = extractVisitDateKey(candidateDate);
-          if (!key) return;
-          if (key < monthStart || key >= monthEndExclusive) return;
-          if (isInteracting) return;
-          setHasUpdatesAvailable(true);
-        },
-      )
-      .subscribe();
-
-    return () => {
-      void supabase.removeChannel(channel);
+    let active = true;
+    let previousRevision: string | null = null;
+    let requestInProgress = false;
+    const pollChanges = async () => {
+      if (!active || requestInProgress || document.visibilityState === "hidden") return;
+      requestInProgress = true;
+      try {
+        const startDate = toYmd(currentMonth.getFullYear(), currentMonth.getMonth(), 1);
+        const nextMonth = currentMonth.getMonth() === 11
+          ? new Date(currentMonth.getFullYear() + 1, 0, 1)
+          : new Date(currentMonth.getFullYear(), currentMonth.getMonth() + 1, 1);
+        const endDateExclusive = toYmd(nextMonth.getFullYear(), nextMonth.getMonth(), 1);
+        const query = new URLSearchParams({ startDate, endDateExclusive });
+        const { revision } = await getNativeApi<{ revision: string }>(`/api/visits/change-revision?${query.toString()}`);
+        if (!active) return;
+        if (previousRevision !== null && revision !== previousRevision) {
+          if (ignoreRealtimeRef.current > 0) {
+            previousRevision = revision;
+          } else if (!isInteractingRef.current) {
+            setHasUpdatesAvailable(true);
+            previousRevision = revision;
+          }
+        } else {
+          previousRevision = revision;
+        }
+      } catch (err) {
+        if (active) setError(err instanceof Error ? err.message : "Erro ao verificar atualizacoes das visitas.");
+      } finally {
+        requestInProgress = false;
+      }
     };
-  }, [currentMonth, isInteracting]);
+    const interval = window.setInterval(() => void pollChanges(), 15_000);
+    document.addEventListener("visibilitychange", pollChanges);
+    void pollChanges();
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", pollChanges);
+    };
+  }, [currentMonth]);
 
   const calendarCells = useMemo(() => {
     const firstDayOfMonth = startOfMonth(currentMonth);
@@ -1753,37 +1486,13 @@ export default function Visitas() {
       setDayDetailsErrorByDate((prev) => ({ ...prev, [selectedDayStart]: null }));
 
       const startedAt = performance.now();
-      let query = supabase
-        .from("visits")
-        .select(
-          "id, cliente_id, visit_date, assigned_to_user_id, assigned_to_name, visit_type, supervisor_reason, register_mode, visit_time, perfil_visita, perfil_visita_opcoes, route_id, completed_at, completed_vidas, no_visit_reason, no_visit_observation, instructions, visit_supervisors(supervisor_user_id)",
-        )
-        .gte("visit_date", selectedDayStart)
-        .lt("visit_date", selectedDayEndExclusive)
-        .order("visit_date", { ascending: true });
-
-      if (isVendor) {
-        query = applyVendorVisitTypeScope(query);
-        if (session?.user.id) {
-          query = query.eq("assigned_to_user_id", session.user.id);
-        }
-      }
-
-      if (canManage && selectedVendorId !== "all") {
-        query = query.eq("assigned_to_user_id", selectedVendorId);
-      }
-
-      const { data, error: dayError } = await query;
+      const assignedToUserId = canManage && selectedVendorId !== "all" ? selectedVendorId : undefined;
+      const normalized = await fetchNativeVisitsForDay(
+        selectedDayStart,
+        selectedDayEndExclusive,
+        assignedToUserId,
+      );
       if (!active) return;
-
-
-      if (dayError) {
-        setDayDetailsErrorByDate((prev) => ({ ...prev, [selectedDayStart]: dayError.message }));
-        setDayDetailsLoadingDateKey((current) => (current === selectedDayStart ? null : current));
-        return;
-      }
-
-      const normalized = await hydrateVisitsWithClientes((data ?? []) as VisitRowJoin[], "list");
       let scopedDayDetails = normalized;
       if (canManage && canFilterBySupervisor && selectedSupervisorId !== "all") {
         if (vendorsLoaded) {
@@ -1823,10 +1532,8 @@ export default function Visitas() {
     canFilterBySupervisor,
     canManage,
     dayDetailsByDate,
-    isVendor,
     vendorGateResolved,
     filteredVisits,
-    hydrateVisitsWithClientes,
     isSupervisorVisitForSelectedSupervisor,
     isVendor,
     monthSummaryCounts,
@@ -2094,25 +1801,20 @@ export default function Visitas() {
         return;
       }
 
-      const { data, error: releasesError } = await supabase
-        .from("vendor_next_route_releases")
-        .select("vendor_user_id")
-        .eq("release_date", selectedDateKey)
-        .in("vendor_user_id", vendorIds);
-
+      const releases = await fetchVendorRouteReleases([selectedDateKey]);
       if (!active) return;
-      if (releasesError) {
-        setReleasedVendorIdsForDate([]);
-        return;
-      }
-
-      const next = (data ?? [])
-        .map((item) => item.vendor_user_id)
-        .filter((value): value is string => Boolean(value));
+      const vendorIdSet = new Set(vendorIds);
+      const next = releases
+        .map((release) => release.vendor_user_id)
+        .filter((vendorId) => vendorIdSet.has(vendorId));
       setReleasedVendorIdsForDate(next);
     };
 
-    void loadVendorRouteReleaseByDate();
+    void loadVendorRouteReleaseByDate().catch((err: unknown) => {
+      if (!active) return;
+      setReleasedVendorIdsForDate([]);
+      setError(err instanceof Error ? err.message : "Erro ao carregar liberações de rota.");
+    });
     return () => {
       active = false;
     };
@@ -2178,74 +1880,6 @@ export default function Visitas() {
     });
   }, [supervisorByName, supervisorByUserId, vendorById, vendorByName, visits]);
 
-  const ensureRoute = async (vendorId: string, vendorName: string, dateValue: string) => {
-    const { data: existing, error } = await supabase
-      .from("routes")
-      .select("id")
-      .eq("assigned_to_user_id", vendorId)
-      .eq("date", dateValue)
-      .maybeSingle();
-
-    if (error) {
-      throw new Error(error.message);
-    }
-
-    if (existing?.id) {
-      return existing.id as string;
-    }
-
-    const displayDate = format(new Date(`${dateValue}T12:00:00`), "dd/MM/yyyy");
-    const { data: created, error: createError } = await supabase
-      .from("routes")
-      .insert({
-        name: `Visitas ${displayDate} - ${vendorName || "Responsavel"}`,
-        date: dateValue,
-        assigned_to_user_id: vendorId,
-        created_by: session?.user.id ?? null,
-      })
-      .select("id")
-      .single();
-
-    if (createError || !created) {
-      throw new Error(createError?.message ?? "Erro ao criar rota.");
-    }
-
-    return created.id as string;
-  };
-
-  const getNextStopOrder = async (routeId: string) => {
-    const { count, error } = await supabase
-      .from("route_stops")
-      .select("id", { count: "exact", head: true })
-      .eq("route_id", routeId);
-
-    if (error) {
-      throw new Error(error.message);
-    }
-
-    return (count ?? 0) + 1;
-  };
-
-  const ensureRouteStop = async (routeId: string, empresaId: string) => {
-    const { data: existing, error } = await supabase
-      .from("route_stops")
-      .select("id")
-      .eq("route_id", routeId)
-      .eq("cliente_id", empresaId)
-      .maybeSingle();
-
-    if (error) throw new Error(error.message);
-    if (existing?.id) return;
-
-    const stopOrder = await getNextStopOrder(routeId);
-    const { error: insertError } = await supabase.from("route_stops").insert({
-      route_id: routeId,
-      cliente_id: empresaId,
-      stop_order: stopOrder,
-    });
-    if (insertError) throw new Error(insertError.message);
-  };
-
   const getVendorRouteOrder = (seller: string, items: VisitRow[]) => {
     const savedOrder = routeOrderDraftByVendor[seller];
     const itemIds = items.map((item) => item.id);
@@ -2294,22 +1928,10 @@ export default function Visitas() {
               throw new Error("Nao foi encontrada a parada de uma empresa da rota.");
             }
             orderByVisitId.set(item.id, index + 1);
-            return {
-              id: item.route_stop_id,
-              route_id: routeId,
-              cliente_id: item.cliente_id,
-              stop_order: index + 1,
-            };
+            return item.route_stop_id;
           });
 
-          const { data, error } = await supabase
-            .from("route_stops")
-            .upsert(updates, { onConflict: "id" })
-            .select("id");
-          if (error) throw new Error(error.message);
-          if ((data ?? []).length !== updates.length) {
-            throw new Error("A ordem da rota nao foi persistida para todas as paradas.");
-          }
+          await patchNativeApi(`/api/routes/${encodeURIComponent(routeId)}/stops/order`, { stop_ids: updates });
         }),
       );
 
@@ -2372,127 +1994,23 @@ export default function Visitas() {
       return;
     }
 
-    const assigneeOption = isSupervisorVisit
-      ? supervisorRouteAssigneeById.get(state.vendorId)
-      : vendorById.get(state.vendorId);
-    const assigneeName =
-      assigneeOption?.display_name ??
-      assigneeOption?.user_id ??
-      visit.assigned_to_name ??
-      (isSupervisorVisit ? "Sem responsavel" : "Sem vendedor");
-    const supervisorUserIdsToLink = isSupervisorVisit
-      ? Array.from(
-          new Set(
-            [
-              ...(visit.assigned_to_user_id && supervisorByUserId.has(visit.assigned_to_user_id)
-                ? [visit.assigned_to_user_id]
-                : []),
-              ...(supervisorByUserId.has(state.vendorId) ? [state.vendorId] : []),
-              ...(visit.visit_supervisors ?? [])
-                .map((item) => item.supervisor_user_id)
-                .filter((value): value is string => Boolean(value)),
-            ].filter(Boolean),
-          ),
-        )
-      : [];
-    const syncSupervisorLinks = async (targetVisitId: string) => {
-      if (!isSupervisorVisit || supervisorUserIdsToLink.length === 0) return;
-      const linkRows = supervisorUserIdsToLink.map((supervisorUserId) => ({
-        visit_id: targetVisitId,
-        supervisor_user_id: supervisorUserId,
-        created_by: session?.user.id ?? null,
-      }));
-      const { error: linkError } = await supabase.from("visit_supervisors").upsert(linkRows, {
-        onConflict: "visit_id,supervisor_user_id",
-        ignoreDuplicates: true,
-      });
-      if (linkError) throw new Error(linkError.message);
-    };
-
     setSavingId(visitId);
     setError(null);
     try {
-      const routeId = await ensureRoute(state.vendorId, assigneeName, state.date);
-      const { data: targetVisit, error: targetVisitError } = await supabase
-        .from("visits")
-        .select("id, route_id, assigned_to_name")
-        .eq("cliente_id", companyId)
-        .eq("assigned_to_user_id", state.vendorId)
-        .eq("visit_date", state.date)
-        .neq("id", visitId)
-        .maybeSingle();
-      if (targetVisitError) throw new Error(targetVisitError.message);
-
-      if (targetVisit?.id) {
-        if (targetVisit.route_id !== routeId || normalize(targetVisit.assigned_to_name) !== normalize(assigneeName)) {
-          const { error: updateTargetError } = await supabase
-            .from("visits")
-            .update({
-              assigned_to_name: assigneeName,
-              route_id: routeId,
-            })
-            .eq("id", targetVisit.id);
-          if (updateTargetError) throw new Error(updateTargetError.message);
-        }
-
-        if (visit.route_id && visit.route_id !== routeId) {
-          const { error: deleteStopError } = await supabase
-            .from("route_stops")
-            .delete()
-            .eq("route_id", visit.route_id)
-            .eq("cliente_id", companyId);
-          if (deleteStopError) throw new Error(deleteStopError.message);
-        }
-
-        await ensureRouteStop(routeId, companyId);
-        await syncSupervisorLinks(targetVisit.id);
-
-        const { error: deleteError } = await supabase.from("visits").delete().eq("id", visitId);
-        if (deleteError) throw new Error(deleteError.message);
-
-        patchVisitLocally(targetVisit.id, {
-          assigned_to_user_id: state.vendorId,
-          assigned_to_name: assigneeName,
-          visit_date: state.date,
-          route_id: routeId,
-        });
-        removeVisitLocally(visitId);
-        setEditingVisits((prev) => ({ ...prev, [visitId]: false }));
-        invalidateDayDetailsCache(previousDateKey);
-        invalidateDayDetailsCache(state.date);
-        requestRefresh();
-        return;
-      }
-
-      if (visit.route_id && visit.route_id !== routeId) {
-        const { error: deleteStopError } = await supabase
-          .from("route_stops")
-          .delete()
-          .eq("route_id", visit.route_id)
-          .eq("cliente_id", companyId);
-        if (deleteStopError) throw new Error(deleteStopError.message);
-      }
-
-      await ensureRouteStop(routeId, companyId);
-
-      const { error: updateError } = await supabase
-        .from("visits")
-        .update({
-          assigned_to_user_id: state.vendorId,
-          assigned_to_name: assigneeName,
-          visit_date: state.date,
-          route_id: routeId,
-        })
-        .eq("id", visitId);
-
-      if (updateError) throw new Error(updateError.message);
-      await syncSupervisorLinks(visitId);
+      const response = await patchNativeApi<{
+        data: {
+          visit: Pick<VisitRow, "assigned_to_user_id" | "assigned_to_name" | "visit_date" | "route_id">;
+        };
+      }>(`/api/visits/${encodeURIComponent(visitId)}/schedule`, {
+        assigned_to_user_id: state.vendorId,
+        visit_date: state.date,
+      });
 
       patchVisitLocally(visitId, {
-        assigned_to_user_id: state.vendorId,
-        assigned_to_name: assigneeName,
-        visit_date: state.date,
-        route_id: routeId,
+        assigned_to_user_id: response.data.visit.assigned_to_user_id,
+        assigned_to_name: response.data.visit.assigned_to_name,
+        visit_date: response.data.visit.visit_date,
+        route_id: response.data.visit.route_id,
       });
       setEditingVisits((prev) => ({ ...prev, [visitId]: false }));
       invalidateDayDetailsCache(previousDateKey);
@@ -2535,12 +2053,22 @@ export default function Visitas() {
     setAddVendorsQuery("");
     setError(null);
     try {
-      const { data: existingVisits, error: existingVisitsError } = await supabase
-        .from("visits")
-        .select("assigned_to_user_id, assigned_to_name")
-        .eq("cliente_id", companyId)
-        .eq("visit_date", state.date);
-      if (existingVisitsError) throw new Error(existingVisitsError.message);
+      const nextDay = addDays(new Date(`${state.date}T12:00:00`), 1);
+      const endDateExclusive = toYmd(nextDay.getFullYear(), nextDay.getMonth(), nextDay.getDate());
+      const query = new URLSearchParams({
+        startDate: state.date,
+        endDateExclusive,
+        page: "1",
+        pageSize: "250",
+        empresaId: companyId,
+      });
+      const existingVisits = await getNativeApi<{
+        data: Array<Pick<VisitRow, "assigned_to_user_id" | "assigned_to_name">>;
+        total: number;
+      }>(`/api/visits?${query.toString()}`);
+      if (existingVisits.total !== existingVisits.data.length) {
+        throw new Error(`A consulta retornou ${existingVisits.data.length} de ${existingVisits.total} visitas da empresa nessa data.`);
+      }
 
       const addAssigneeOptions: AddAssigneeOption[] = isSupervisorVisit
         ? supervisorRouteAssignees
@@ -2558,7 +2086,7 @@ export default function Visitas() {
 
       const existingAssigneeIdsSet = new Set<string>();
       const existingAssigneeNamesSet = new Set<string>();
-      (existingVisits ?? []).forEach((row) => {
+      existingVisits.data.forEach((row) => {
         if (row.assigned_to_user_id) existingAssigneeIdsSet.add(row.assigned_to_user_id);
         if (row.assigned_to_name) existingAssigneeNamesSet.add(normalize(row.assigned_to_name));
       });
@@ -2641,94 +2169,19 @@ export default function Visitas() {
     setAddVendorsError(null);
     setError(null);
     try {
-      let createdCount = 0;
-      const knownExisting = new Set(addVendorsModal.existingAssigneeIds);
-      const isSupervisorRouteVisit = isSupervisorVisitType(addVendorsModal.visitType);
-
-      for (const vendorId of selectedVendorIds) {
-        if (knownExisting.has(vendorId)) continue;
-        const assignee = isSupervisorRouteVisit
-          ? supervisorRouteAssigneeById.get(vendorId)
-          : vendorById.get(vendorId);
-        if (!assignee) continue;
-        const vendorName =
-          assignee.display_name ?? assignee.user_id ?? (isSupervisorRouteVisit ? "Sem responsavel" : "Sem vendedor");
-
-        const { data: existingVisit, error: existingVisitError } = await supabase
-          .from("visits")
-          .select("id")
-          .eq("cliente_id", addVendorsModal.companyId)
-          .eq("assigned_to_user_id", vendorId)
-          .eq("visit_date", addVendorsModal.date)
-          .maybeSingle();
-        if (existingVisitError) throw new Error(existingVisitError.message);
-        if (existingVisit?.id) {
-          knownExisting.add(vendorId);
-          continue;
-        }
-
-        const routeId = await ensureRoute(vendorId, vendorName, addVendorsModal.date);
-        const insertPayload: Record<string, unknown> = {
-          cliente_id: addVendorsModal.companyId,
-          assigned_to_user_id: vendorId,
-          assigned_to_name: vendorName,
-          visit_date: addVendorsModal.date,
-          perfil_visita: addVendorsModal.perfilVisita,
-          perfil_visita_opcoes: addVendorsModal.perfilVisitaOpcoes,
-          instructions: null,
-          route_id: routeId,
-          created_by: session?.user.id ?? null,
-        };
-        if (isSupervisorRouteVisit) {
-          insertPayload.visit_type = VISIT_TYPE.SUPERVISOR_RELACIONAMENTO;
-          insertPayload.supervisor_reason = addVendorsModal.supervisorReason;
-        }
-        const { data: insertedVisit, error: insertError } = await supabase
-          .from("visits")
-          .insert(insertPayload)
-          .select("id")
-          .single();
-        if (insertError) throw new Error(insertError.message);
-
-        if (isSupervisorRouteVisit && insertedVisit?.id) {
-          const supervisorIdsForLink = new Set(addVendorsModal.supervisorUserIds);
-          if (supervisorByUserId.has(vendorId)) {
-            supervisorIdsForLink.add(vendorId);
-          }
-          if (role === "SUPERVISOR" && session?.user.id) {
-            supervisorIdsForLink.add(session.user.id);
-          }
-          if (supervisorIdsForLink.size > 0) {
-            const linkRows = Array.from(supervisorIdsForLink).map((supervisorUserId) => ({
-              visit_id: insertedVisit.id as string,
-              supervisor_user_id: supervisorUserId,
-              created_by: session?.user.id ?? null,
-            }));
-            const { error: linksError } = await supabase.from("visit_supervisors").upsert(linkRows, {
-              onConflict: "visit_id,supervisor_user_id",
-              ignoreDuplicates: true,
-            });
-            if (linksError) throw new Error(linksError.message);
-          }
-        }
-
-        await ensureRouteStop(routeId, addVendorsModal.companyId);
-        knownExisting.add(vendorId);
-        createdCount += 1;
-      }
-
-      if (createdCount === 0) {
+      if (selectedVendorIds.some((vendorId) => addVendorsModal.existingAssigneeIds.includes(vendorId))) {
         setAddVendorsError(
-          addVendorsModal.allowSupervisorAssignees
-            ? "Todos os responsaveis selecionados ja estao vinculados para esta data."
-            : "Todos os vendedores selecionados ja estao vinculados para esta data.",
-        );
-        setAddVendorsModal((prev) =>
-          prev ? { ...prev, existingAssigneeIds: Array.from(knownExisting) } : prev,
+          "A selecao inclui responsaveis que ja possuem visita nesta data. Atualize a tela e revise a selecao.",
         );
         return;
       }
-
+      const response = await postNativeApi<{ data: { visits: Array<{ id: string }> } }>(
+        `/api/visits/${encodeURIComponent(addVendorsModal.visitId)}/assignments`,
+        {
+          assigned_to_user_ids: selectedVendorIds,
+          supervisor_user_ids: addVendorsModal.supervisorUserIds,
+        },
+      );
       setAddVendorsModal(null);
       setAddVendorsQuery("");
       invalidateDayDetailsCache(addVendorsModal.date);
@@ -2746,70 +2199,10 @@ export default function Visitas() {
     setRemovingId(visitId);
     setError(null);
     try {
-      let visit = visitInput ?? visits.find((item) => item.id === visitId);
-      if (!visit) {
-        const { data: fetchedVisit, error: fetchedVisitError } = await supabase
-          .from("visits")
-          .select("id, cliente_id, route_id")
-          .eq("id", visitId)
-          .maybeSingle();
-        if (fetchedVisitError) throw new Error(fetchedVisitError.message);
-        if (!fetchedVisit) {
-          setError("Visita nao encontrada.");
-          setRemovingId(null);
-          return;
-        }
-        visit = {
-          id: fetchedVisit.id,
-          cliente_id: fetchedVisit.cliente_id ?? null,
-          route_id: fetchedVisit.route_id ?? null,
-          visit_date: "",
-          assigned_to_user_id: null,
-          assigned_to_name: null,
-          perfil_visita: null,
-          completed_at: null,
-          completed_vidas: null,
-          no_visit_reason: null,
-          no_visit_observation: null,
-          instructions: null,
-          agenda: null,
-          cliente: null,
-        };
-      }
-
-      const resolvedVisit = visit;
-
-      if (resolvedVisit.route_id && resolvedVisit.cliente_id) {
-        const { error: deleteStopError } = await supabase
-          .from("route_stops")
-          .delete()
-          .eq("route_id", resolvedVisit.route_id)
-          .eq("cliente_id", resolvedVisit.cliente_id);
-        if (deleteStopError) throw new Error(deleteStopError.message);
-      }
-
-      const { error: deleteError } = await supabase.from("visits").delete().eq("id", visitId);
-      if (deleteError) throw new Error(deleteError.message);
-
-      if (resolvedVisit.cliente_id) {
-        const { count, error: countError } = await supabase
-          .from("visits")
-          .select("id", { count: "exact", head: true })
-          .eq("cliente_id", resolvedVisit.cliente_id);
-
-        if (countError) throw new Error(countError.message);
-
-        if ((count ?? 0) === 0) {
-          const { error: updateError } = await supabase
-            .from("clientes")
-            .update({ visit_generated_at: null })
-            .eq("id", resolvedVisit.cliente_id);
-          if (updateError) throw new Error(updateError.message);
-        }
-      }
+      await deleteNativeApi(`/api/visits/${encodeURIComponent(visitId)}`);
 
       removeVisitLocally(visitId);
-      invalidateDayDetailsCache(toDateInput(resolvedVisit.visit_date));
+      if (visitInput?.visit_date) invalidateDayDetailsCache(toDateInput(visitInput.visit_date));
       requestRefresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Erro ao remover visita.");
@@ -2818,16 +2211,27 @@ export default function Visitas() {
     }
   };
 
-  const fetchSupervisorRegister = async (visitId: string) => {
-    const { data, error } = await supabase
-      .from("visit_supervisor_register")
-      .select(
-        "visit_id, quantidade_vidas, quantidade_funcionarios, descricao_visita, pessoa_contato_mesma, pessoa, contato",
-      )
-      .eq("visit_id", visitId)
-      .maybeSingle<VisitSupervisorRegisterRow>();
-    if (error) throw new Error(error.message);
-    return data ?? null;
+  const fetchSupervisorRegister = async (visit: VisitRow) => {
+    if (!visit.cliente_id) throw new Error(`A visita ${visit.id} não está vinculada a uma empresa.`);
+    const startDate = formatDateKey(visit.visit_date);
+    const nextDay = addDays(new Date(`${startDate}T12:00:00`), 1);
+    const query = new URLSearchParams({
+      startDate,
+      endDateExclusive: toYmd(nextDay.getFullYear(), nextDay.getMonth(), nextDay.getDate()),
+      page: "1",
+      pageSize: "250",
+      empresaId: visit.cliente_id,
+    });
+    const result = await getNativeApi<{
+      data: Array<Pick<VisitRow, "id" | "supervisor_register">>;
+      total: number;
+    }>(`/api/visits?${query.toString()}`);
+    if (result.total !== result.data.length) {
+      throw new Error(`A consulta retornou ${result.data.length} de ${result.total} visitas da empresa nessa data.`);
+    }
+    const match = result.data.find((row) => row.id === visit.id);
+    if (!match) throw new Error(`A visita ${visit.id} não foi retornada pela consulta nativa.`);
+    return match.supervisor_register ?? null;
   };
 
   const openCompleteModal = async (item: VisitRow) => {
@@ -2881,7 +2285,7 @@ export default function Visitas() {
     if (!isSupervisorVisit) return;
 
     try {
-      const register = await fetchSupervisorRegister(item.id);
+      const register = await fetchSupervisorRegister(item);
       if (!register) return;
       setCompleteVisit((prev) => {
         if (!prev || prev.id !== item.id) return prev;
@@ -2915,363 +2319,27 @@ export default function Visitas() {
     setConfirmVisit(item);
   };
 
-  const fetchObsComercialFromClientes = async (visit?: VisitRow | null) => {
-    const agenda = visit?.agenda;
-    if (!agenda) return null;
-    const joinUniqueObs = (rows: Array<{ obs_comercial?: string | null }> | null | undefined) => {
-      if (!rows || rows.length === 0) return null;
-      const unique = Array.from(
-        new Set(
-          rows
-            .map((row) => (row.obs_comercial ?? "").trim())
-            .filter(Boolean),
-        ),
-      );
-      return unique.length > 0 ? unique.join(" | ") : null;
-    };
-
-    if (visit?.cliente?.obs_comercial?.trim()) {
-      return visit.cliente.obs_comercial.trim();
-    }
-
-    const clienteId = visit?.cliente?.id ?? visit?.cliente_id ?? null;
-    if (clienteId) {
-      const { data, error } = await supabase
-        .from("clientes")
-        .select("obs_comercial")
-        .eq("id", clienteId)
-        .limit(1);
-      if (!error && data && data.length > 0) {
-        return (data[0] as { obs_comercial?: string | null }).obs_comercial ?? null;
-      }
-    }
-
-    const codigo = agenda.cod_1?.trim();
-    if (codigo) {
-      const { data, error } = await supabase
-        .from("clientes")
-        .select("obs_comercial")
-        .eq("codigo", codigo);
-      if (!error) {
-        const merged = joinUniqueObs(data as Array<{ obs_comercial?: string | null }>);
-        if (merged) return merged;
-      }
-
-      try {
-        const fromEndpoint = await fetchObservacaoComercialByEmpresaId(codigo);
-        if (fromEndpoint?.trim()) return fromEndpoint.trim();
-      } catch (error) {
-      }
-    }
-
-    const empresa = agenda.empresa?.trim();
-    const nomeFantasia = agenda.nome_fantasia?.trim();
-    if (empresa && nomeFantasia) {
-      const { data, error } = await supabase
-        .from("clientes")
-        .select("obs_comercial")
-        .eq("empresa", empresa)
-        .eq("nome_fantasia", nomeFantasia);
-      if (!error) {
-        const merged = joinUniqueObs(data as Array<{ obs_comercial?: string | null }>);
-        if (merged) return merged;
-      }
-    }
-    if (empresa) {
-      const { data, error } = await supabase
-        .from("clientes")
-        .select("obs_comercial")
-        .eq("empresa", empresa);
-      if (!error) {
-        const merged = joinUniqueObs(data as Array<{ obs_comercial?: string | null }>);
-        if (merged) return merged;
-      }
-    }
-    if (nomeFantasia) {
-      const { data, error } = await supabase
-        .from("clientes")
-        .select("obs_comercial")
-        .eq("nome_fantasia", nomeFantasia);
-      if (!error) {
-        const merged = joinUniqueObs(data as Array<{ obs_comercial?: string | null }>);
-        if (merged) return merged;
-      }
-    }
-
-    return null;
-  };
-
-  const fetchAgendaCanonicalFromClientes = async (visit?: VisitRow | null) => {
-    const agenda = visit?.agenda;
-    if (!agenda) return null;
-
-    const mapCanonicalToAgenda = (row: ClienteCanonicalModalRow): NonNullable<VisitRow["agenda"]> => ({
-      ...agenda,
-      cod_1: row.codigo,
-      corte: row.corte,
-      venc: row.venc,
-      valor: row.valor,
-      empresa: row.empresa,
-      pessoa: row.pessoa,
-      contato: row.contato,
-      obs_contrato_1: row.obs_comercial,
-      nome_fantasia: row.nome_fantasia,
-      complemento: row.complemento,
-      perfil_visita: row.perfil_visita,
-      situacao: row.situacao,
-      endereco: row.endereco,
-      bairro: row.bairro,
-      cidade: row.cidade,
-      uf: row.uf,
-    });
-
-    if (visit?.cliente) {
-      return mapCanonicalToAgenda(visit.cliente);
-    }
-
-    const fetchCanonicalRows = async (
-      queryPromise: PromiseLike<{
-        data: ClienteCanonicalModalRow[] | null;
-        error: { message: string } | null;
-      }>,
-    ) => {
-      const { data, error } = await queryPromise;
-      if (error) {
-        return [] as ClienteCanonicalModalRow[];
-      }
-      return (data ?? []) as ClienteCanonicalModalRow[];
-    };
-
-    const clienteId = visit?.cliente_id ?? null;
-    if (clienteId) {
-      const rows = await fetchCanonicalRows(
-        supabase.from("clientes").select(CLIENTE_CANONICAL_MODAL_SELECT).eq("id", clienteId).limit(1),
-      );
-      if (rows.length > 0) {
-        return mapCanonicalToAgenda(rows[0]);
-      }
-    }
-
-    const codigo = agenda.cod_1?.trim() ?? "";
-    const codigoCandidates = Array.from(
-      new Set(
-        [
-          codigo,
-          codigo.replace(/^0+/, ""),
-          (() => {
-            const numeric = Number(codigo);
-            return Number.isFinite(numeric) ? String(numeric) : "";
-          })(),
-        ].filter(Boolean),
-      ),
-    );
-
-    const candidateById = new Map<string, ClienteCanonicalModalRow>();
-    const ingestCandidates = (rows: ClienteCanonicalModalRow[]) => {
-      rows.forEach((row) => {
-        if (!row?.id) return;
-        candidateById.set(row.id, row);
-      });
-    };
-
-    if (codigoCandidates.length > 0) {
-      const rows = await fetchCanonicalRows(
-        supabase.from("clientes").select(CLIENTE_CANONICAL_MODAL_SELECT).in("codigo", codigoCandidates).limit(100),
-      );
-      ingestCandidates(rows);
-    }
-
-    const empresa = agenda.empresa?.trim() ?? "";
-    const nomeFantasia = agenda.nome_fantasia?.trim() ?? "";
-
-    if (empresa && nomeFantasia) {
-      const rows = await fetchCanonicalRows(
-        supabase
-          .from("clientes")
-          .select(CLIENTE_CANONICAL_MODAL_SELECT)
-          .eq("empresa", empresa)
-          .eq("nome_fantasia", nomeFantasia)
-          .limit(100),
-      );
-      ingestCandidates(rows);
-    }
-
-    if (empresa) {
-      const rows = await fetchCanonicalRows(
-        supabase.from("clientes").select(CLIENTE_CANONICAL_MODAL_SELECT).eq("empresa", empresa).limit(100),
-      );
-      ingestCandidates(rows);
-    }
-
-    if (nomeFantasia) {
-      const rows = await fetchCanonicalRows(
-        supabase.from("clientes").select(CLIENTE_CANONICAL_MODAL_SELECT).eq("nome_fantasia", nomeFantasia).limit(100),
-      );
-      ingestCandidates(rows);
-    }
-
-    const candidates = Array.from(candidateById.values());
-    if (candidates.length === 0) return null;
-
-    const normalizedAgendaCodigoSet = new Set(codigoCandidates.map((value) => normalize(value)).filter(Boolean));
-    const normalizedAgendaEmpresa = normalize(agenda.empresa);
-    const normalizedAgendaFantasia = normalize(agenda.nome_fantasia);
-    const normalizedAgendaEndereco = normalize(agenda.endereco);
-    const normalizedAgendaComplemento = normalize(agenda.complemento ?? null);
-    const normalizedAgendaBairro = normalize(agenda.bairro);
-    const normalizedAgendaCidade = normalize(agenda.cidade);
-    const normalizedAgendaUf = normalize(agenda.uf);
-
-    const scoreCandidate = (candidate: ClienteCanonicalModalRow) => {
-      let score = 0;
-
-      const normalizedCodigo = normalize(candidate.codigo);
-      const normalizedEmpresa = normalize(candidate.empresa);
-      const normalizedFantasia = normalize(candidate.nome_fantasia);
-      const normalizedEndereco = normalize(candidate.endereco);
-      const normalizedComplemento = normalize(candidate.complemento);
-      const normalizedBairro = normalize(candidate.bairro);
-      const normalizedCidade = normalize(candidate.cidade);
-      const normalizedUf = normalize(candidate.uf);
-
-      if (normalizedCodigo && normalizedAgendaCodigoSet.has(normalizedCodigo)) {
-        score += 500;
-      }
-      if (normalizedAgendaEmpresa && normalizedEmpresa && normalizedAgendaEmpresa === normalizedEmpresa) {
-        score += 120;
-      }
-      if (normalizedAgendaFantasia && normalizedFantasia && normalizedAgendaFantasia === normalizedFantasia) {
-        score += 80;
-      }
-      if (normalizedAgendaEndereco && normalizedEndereco && normalizedAgendaEndereco === normalizedEndereco) {
-        score += 60;
-      }
-      if (
-        normalizedAgendaComplemento &&
-        normalizedComplemento &&
-        normalizedAgendaComplemento === normalizedComplemento
-      ) {
-        score += 20;
-      }
-      if (normalizedAgendaBairro && normalizedBairro && normalizedAgendaBairro === normalizedBairro) {
-        score += 25;
-      }
-      if (normalizedAgendaCidade && normalizedCidade && normalizedAgendaCidade === normalizedCidade) {
-        score += 25;
-      }
-      if (normalizedAgendaUf && normalizedUf && normalizedAgendaUf === normalizedUf) {
-        score += 10;
-      }
-
-      // Prefer candidates with more canonical data filled.
-      if (candidate.corte !== null) score += 3;
-      if (candidate.venc !== null) score += 3;
-      if (candidate.valor !== null) score += 3;
-      if (candidate.endereco) score += 1;
-      if (candidate.bairro) score += 1;
-      if (candidate.cidade) score += 1;
-      if (candidate.uf) score += 1;
-
-      return score;
-    };
-
-    const best = candidates.reduce<ClienteCanonicalModalRow | null>((currentBest, candidate) => {
-      if (!currentBest) return candidate;
-      const bestScore = scoreCandidate(currentBest);
-      const nextScore = scoreCandidate(candidate);
-      if (nextScore > bestScore) return candidate;
-      return currentBest;
-    }, null);
-
-    return best ? mapCanonicalToAgenda(best) : null;
-  };
-
   const openDetailsModal = (item: VisitRow) => {
     setDetailsObsExpanded(false);
     setDetailsVisit(item);
-    setDetailsInstructionDraft("");
+    setDetailsInstructionDraft(item.instructions ?? "");
     setDetailsInstructionMessage(null);
-    const fallbackObs = item.agenda?.obs_contrato_1?.trim() ?? "";
-    setDetailsObsText(fallbackObs);
+    setDetailsObsText(item.cliente?.obs_comercial?.trim() ?? item.agenda?.obs_contrato_1?.trim() ?? "");
     const requestId = detailsObsRequestRef.current + 1;
     detailsObsRequestRef.current = requestId;
-    fetchObsComercialFromClientes(item)
-      .then((obsComercial) => {
-        if (detailsObsRequestRef.current !== requestId) return;
-        setDetailsObsText((obsComercial ?? fallbackObs ?? "").trim());
-      })
-      .catch((err) => {
-      });
 
     void (async () => {
       try {
-        const [{ data, error }, supervisorRegister] = await Promise.all([
-          supabase
-            .from("visits")
-            .select("id, instructions")
-            .eq("id", item.id)
-            .maybeSingle<{ id: string; instructions: string | null }>(),
-          fetchSupervisorRegister(item.id).catch(() => null),
-        ]);
-
+        const supervisorRegister = await fetchSupervisorRegister(item);
         if (detailsObsRequestRef.current !== requestId) return;
-        if (error) {
-          setDetailsInstructionDraft(item.instructions ?? "");
-          return;
-        }
-        const nextInstructions = data?.instructions ?? item.instructions ?? "";
-        setDetailsInstructionDraft(nextInstructions);
         setDetailsVisit((prev) =>
-          prev && prev.id === item.id
-            ? {
-                ...prev,
-                instructions: data?.instructions ?? prev.instructions,
-                supervisor_register: supervisorRegister,
-              }
-            : prev,
+          prev && prev.id === item.id ? { ...prev, supervisor_register: supervisorRegister } : prev,
         );
       } catch (err) {
         if (detailsObsRequestRef.current !== requestId) return;
-        setDetailsInstructionDraft(item.instructions ?? "");
+        setDetailsInstructionMessage(err instanceof Error ? err.message : "Erro ao carregar o registro de supervisor.");
       }
     })();
-
-    if (item.cliente_id) {
-      const hydrationStartedAt = performance.now();
-      hydrateVisitsWithClientes([item], "details")
-        .then((hydratedVisits) => {
-          if (detailsObsRequestRef.current !== requestId) return;
-          const hydratedVisit = hydratedVisits[0];
-          if (!hydratedVisit) return;
-
-          setVisits((prev) =>
-            prev.map((visit) =>
-              visit.id === item.id
-                ? {
-                    ...visit,
-                    agenda: hydratedVisit.agenda ?? visit.agenda,
-                    cliente: hydratedVisit.cliente ?? visit.cliente,
-                  }
-                : visit,
-            ),
-          );
-
-          setDetailsVisit((prev) =>
-            prev && prev.id === item.id
-              ? {
-                  ...prev,
-                  agenda: hydratedVisit.agenda ?? prev.agenda,
-                  cliente: hydratedVisit.cliente ?? prev.cliente,
-                  supervisor_register: prev.supervisor_register ?? hydratedVisit.supervisor_register ?? null,
-                }
-              : prev,
-          );
-        })
-        .catch(() => {})
-        .finally(() => {
-          logPerfDuration("VISITAS_CLIENTES_HYDRATION_FULL", hydrationStartedAt);
-        });
-    }
   };
 
   const closeDetailsModal = () => {
@@ -3374,24 +2442,14 @@ export default function Visitas() {
 
     const nextInstructions = detailsInstructionDraft.trim() || null;
     const visitId = detailsVisit.id;
-    const clienteId = detailsVisit.cliente_id ?? null;
-
     setDetailsInstructionSaving(true);
     setDetailsInstructionMessage(null);
     try {
-      let updateQuery = supabase
-        .from("visits")
-        .update({ instructions: nextInstructions })
-        .eq("id", visitId);
-      if (clienteId) {
-        updateQuery = updateQuery.eq("cliente_id", clienteId);
-      }
-      const { data: updatedVisit, error: visitsError } = await updateQuery
-        .select("id, instructions")
-        .single<{ id: string; instructions: string | null }>();
-      if (visitsError) throw new Error(visitsError.message);
-
-      const savedInstructions = updatedVisit?.instructions ?? nextInstructions;
+      const response = await patchNativeApi<{ data: { instructions: string | null } }>(
+        `/api/visits/${encodeURIComponent(visitId)}/instructions`,
+        { instructions: nextInstructions },
+      );
+      const savedInstructions = response.data.instructions;
 
       setVisits((prev) =>
         prev.map((item) =>
@@ -3431,16 +2489,10 @@ export default function Visitas() {
     setSavingId(noVisit.id);
     setError(null);
     try {
-      const { error: updateError } = await supabase
-        .from("visits")
-        .update({
-          completed_at: new Date().toISOString(),
-          no_visit_reason: noVisit.reason,
-          no_visit_observation: noVisit.observation.trim() || null,
-        })
-        .eq("id", noVisit.id);
-
-      if (updateError) throw new Error(updateError.message);
+      await patchNativeApi(`/api/visits/${encodeURIComponent(noVisit.id)}/no-visit`, {
+        reason: noVisit.reason,
+        observation: noVisit.observation.trim() || null,
+      });
 
       setNoVisit(null);
       requestRefresh();
@@ -3542,11 +2594,6 @@ export default function Visitas() {
     setSavingId(completeVisit.id);
     setError(null);
     try {
-      const visit = visits.find((item) => item.id === completeVisit.id);
-      if (!visit) {
-        throw new Error("Visita nao encontrada.");
-      }
-
       const cleanedOptions = completeVisit.customOptions
         .map((option) => option.trim())
         .filter(Boolean);
@@ -3556,96 +2603,30 @@ export default function Visitas() {
         normalizedOptions.push(customTime);
       }
       const perfilOpcoesString = normalizedOptions.length > 0 ? normalizedOptions.join(" | ") : null;
-      const completedAt = new Date().toISOString();
       const registerMode = isDifferentiatedSupervisor
         ? VISIT_REGISTER_MODE.SUPERVISOR_DIFERENCIADO
         : VISIT_REGISTER_MODE.PADRAO;
-
-      const { error: updateError } = await supabase
-        .from("visits")
-        .update({
-          completed_at: completedAt,
-          completed_vidas: vidas,
-          perfil_visita: completeVisit.perfil,
-          perfil_visita_opcoes: perfilOpcoesString,
-          visit_time: visitTimeValue || null,
-          register_mode: registerMode,
-          registered_by_user_id: session?.user.id ?? null,
-          no_visit_reason: null,
-        })
-        .eq("id", completeVisit.id);
-
-      if (updateError) throw new Error(updateError.message);
-
-      if (isSupervisorVisit) {
-        if (isDifferentiatedSupervisor) {
-          const { error: registerError } = await supabase
-            .from("visit_supervisor_register")
-            .upsert(
-              {
-                visit_id: completeVisit.id,
-                quantidade_vidas: vidas,
-                quantidade_funcionarios: quantidadeFuncionarios ?? 0,
+      if (isDifferentiatedSupervisor && quantidadeFuncionarios === null) {
+        throw new Error("Quantidade de funcionarios ausente apos validacao do formulario.");
+      }
+      await patchNativeApi(`/api/visits/${encodeURIComponent(completeVisit.id)}/complete`, {
+        completed_vidas: vidas,
+        perfil_visita: completeVisit.perfil.trim(),
+        perfil_visita_opcoes: perfilOpcoesString,
+        visit_time: visitTimeValue || null,
+        register_mode: registerMode,
+        ...(isDifferentiatedSupervisor
+          ? {
+              supervisor_register: {
+                quantidade_funcionarios: quantidadeFuncionarios,
                 descricao_visita: descricaoVisita,
                 pessoa_contato_mesma: completeVisit.pessoaContatoMesma,
                 pessoa: completeVisit.pessoaContatoMesma ? null : pessoa,
                 contato: completeVisit.pessoaContatoMesma ? null : contato,
-                updated_by_user_id: session?.user.id ?? null,
-                updated_at: completedAt,
               },
-              { onConflict: "visit_id" },
-            );
-          if (registerError) throw new Error(registerError.message);
-        } else {
-          const { error: deleteRegisterError } = await supabase
-            .from("visit_supervisor_register")
-            .delete()
-            .eq("visit_id", completeVisit.id);
-          if (deleteRegisterError) throw new Error(deleteRegisterError.message);
-        }
-      }
-
-      if (visit.cliente_id) {
-        if (isDifferentiatedSupervisor && !completeVisit.pessoaContatoMesma) {
-          const { error: contactUpdateError } = await supabase
-            .from("clientes")
-            .update({
-              pessoa,
-              contato,
-            })
-            .eq("id", visit.cliente_id);
-          if (contactUpdateError) throw new Error(contactUpdateError.message);
-        }
-
-        const visitDateKey = visit.visit_date ? formatDateKey(visit.visit_date) : formatDateKey(completedAt);
-        const visitDateIso = visit.visit_date
-          ? new Date(`${visitDateKey}T12:00:00`).toISOString()
-          : completedAt;
-
-        const { data: clienteSnapshot, error: clienteSnapshotError } = await supabase
-          .from("clientes")
-          .select("data_da_ultima_visita")
-          .eq("id", visit.cliente_id)
-          .maybeSingle<{ data_da_ultima_visita: string | null }>();
-
-        if (clienteSnapshotError) throw new Error(clienteSnapshotError.message);
-
-        const currentLastVisitKey = clienteSnapshot?.data_da_ultima_visita
-          ? formatDateKey(clienteSnapshot.data_da_ultima_visita)
-          : "";
-
-        if (!currentLastVisitKey || currentLastVisitKey <= visitDateKey) {
-          const { error: clienteUpdateError } = await supabase
-            .from("clientes")
-            .update({
-              data_da_ultima_visita: visitDateIso,
-              visit_completed_vidas: vidas,
-            })
-            .eq("id", visit.cliente_id);
-
-          if (clienteUpdateError) throw new Error(clienteUpdateError.message);
-        }
-      }
+            }
+          : {}),
+      });
 
       setCompleteVisit(null);
       requestRefresh();
@@ -3662,24 +2643,15 @@ export default function Visitas() {
     setVendorDashboardAccessError(null);
     try {
       if (vendorDashboardAccessModal.grantAccess) {
-        const { error: upsertError } = await supabase
-          .from("vendor_next_route_releases")
-          .upsert(
-            {
-              vendor_user_id: vendorDashboardAccessModal.vendorUserId,
-              release_date: vendorDashboardAccessModal.releaseDate,
-              released_by_user_id: session?.user.id ?? null,
-            },
-            { onConflict: "vendor_user_id,release_date" },
-          );
-        if (upsertError) throw new Error(upsertError.message);
+        await grantVendorRouteRelease(
+          vendorDashboardAccessModal.vendorUserId,
+          vendorDashboardAccessModal.releaseDate,
+        );
       } else {
-        const { error: deleteError } = await supabase
-          .from("vendor_next_route_releases")
-          .delete()
-          .eq("vendor_user_id", vendorDashboardAccessModal.vendorUserId)
-          .eq("release_date", vendorDashboardAccessModal.releaseDate);
-        if (deleteError) throw new Error(deleteError.message);
+        await revokeVendorRouteRelease(
+          vendorDashboardAccessModal.vendorUserId,
+          vendorDashboardAccessModal.releaseDate,
+        );
       }
 
       setReleasedVendorIdsForDate((prev) => {

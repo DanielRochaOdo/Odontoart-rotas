@@ -7,7 +7,7 @@ import * as XLSX from "xlsx";
 import { useAuth } from "../context/AuthContext";
 import {
   createCliente,
-  deleteCliente,
+  archiveCliente,
   fetchClienteById,
   fetchClientesCount,
   fetchClientesByCodigoExact,
@@ -16,11 +16,10 @@ import {
   fetchClientesPage,
   fetchClienteHistory,
   updateCliente,
-  syncVisitsForCliente,
   upsertClientes,
+  type ClienteQueueRegistration,
 } from "../lib/clientesApi";
 import { fetchSupervisores } from "../lib/agendaApi";
-import { supabase } from "../lib/supabase";
 import type { ClienteHistoryRow, ClienteRow } from "../types/clientes";
 import {
   PERFIL_VISITA_PRESETS,
@@ -1020,7 +1019,7 @@ const preserveFilialCommonFields = (
 
 export default function Clientes() {
   const initialViewState = useMemo(() => readClientesViewState(), []);
-  const { role, session } = useAuth();
+  const { role } = useAuth();
   const canView = role === "SUPERVISOR" || role === "ASSISTENTE";
   const canCreate = canView;
   const canEdit = role === "SUPERVISOR";
@@ -1675,6 +1674,19 @@ export default function Clientes() {
     if (existingMatches.length > 0) {
       setDuplicateModal({ newCliente: created, existing: existingMatches });
     }
+    return created;
+  };
+
+  const queueRegistrationMessage = (cliente: Awaited<ReturnType<typeof createCliente>>) => {
+    if (cliente.queue_registration.registered || cliente.queue_registration.reason === "NO_CODE") return null;
+    const reasonMessages: Record<string, string> = {
+      ERP_COMPANY_NOT_FOUND: "o ERP não localizou o código informado",
+      NO_CONTRACT_DATE: "o ERP não retornou uma data de contrato válida",
+      BEFORE_CUTOFF: "a data do contrato é anterior ao corte da fila",
+      OUTSIDE_FEATURE_SCOPE: "o cadastro está fora do período atendido pela fila",
+    };
+    const reason = reasonMessages[cliente.queue_registration.reason] ?? cliente.queue_registration.reason;
+    return `Empresa cadastrada, mas não incluída na Fila de liberações: ${reason}.`;
   };
 
   const openFilialConfirm = (params: {
@@ -2243,9 +2255,11 @@ export default function Clientes() {
     setError(null);
     try {
       const perfilSnapshot = perfilCreate.perfil || null;
-      await persistClienteFromForm(modalForm, perfilSnapshot);
+      const created = await persistClienteFromForm(modalForm, perfilSnapshot);
       if (!isActiveCreateFlow(flowId)) return;
       resetCreateFlow("save-filial-success");
+      const queueMessage = queueRegistrationMessage(created);
+      if (queueMessage) setError(queueMessage);
       await refreshClientesData();
     } catch (err) {
       if (!isActiveCreateFlow(flowId)) return;
@@ -2328,9 +2342,11 @@ export default function Clientes() {
     setCreating(true);
     setError(null);
     try {
-      await persistClienteFromForm(formSnapshot, perfilSnapshot);
+      const created = await persistClienteFromForm(formSnapshot, perfilSnapshot);
       if (!isActiveCreateFlow(flowId)) return;
       resetCreateFlow("save-create-success");
+      const queueMessage = queueRegistrationMessage(created);
+      if (queueMessage) setError(queueMessage);
       await refreshClientesData();
     } catch (err) {
       if (!isActiveCreateFlow(flowId)) return;
@@ -2348,7 +2364,7 @@ export default function Clientes() {
     setError(null);
     try {
       if (!duplicateModal.isTemp) {
-        await deleteCliente(duplicateModal.newCliente.id);
+        await archiveCliente(duplicateModal.newCliente.id);
         if (selectedId === duplicateModal.newCliente.id) {
           setSelected(null);
           setSelectedId(null);
@@ -2378,7 +2394,7 @@ export default function Clientes() {
         );
       } else {
         const oldIds = duplicateModal.existing.map((item) => item.id);
-        await Promise.all(oldIds.map((id) => deleteCliente(id)));
+        await Promise.all(oldIds.map((id) => archiveCliente(id)));
         if (selectedId && oldIds.includes(selectedId)) {
           setSelected(null);
           setSelectedId(null);
@@ -2402,12 +2418,14 @@ export default function Clientes() {
     setError(null);
     try {
       if (duplicateModal.isTemp && duplicateModal.payload) {
-        await createCliente(
+        const created = await createCliente(
           buildClientePayloadFromImport({
             ...duplicateModal.payload,
             complemento: duplicateComplemento,
           }),
         );
+        const queueMessage = queueRegistrationMessage(created);
+        if (queueMessage) setError(queueMessage);
       } else {
         await updateCliente(duplicateModal.newCliente.id, {
           complemento: duplicateComplemento.trim() || null,
@@ -2734,7 +2752,6 @@ export default function Clientes() {
         cidade: editForm.cidade.trim() || null,
         uf: editForm.uf.trim() || null,
       });
-      await syncVisitsForCliente(updated);
       setSelected(updated);
       setIsEditing(false);
       await refreshClientesData();
@@ -2751,25 +2768,10 @@ export default function Clientes() {
       setError("Informe sua senha para excluir a empresa.");
       return;
     }
-    const userEmail = session?.user?.email ?? null;
-    if (!userEmail) {
-      setError("Email do usuario nao encontrado para confirmacao.");
-      return;
-    }
-
     setDeletingEdit(true);
     setError(null);
     try {
-      const { error: authError } = await supabase.auth.signInWithPassword({
-        email: userEmail,
-        password: deletePasswordEdit,
-      });
-      if (authError) {
-        setError("Senha invalida.");
-        return;
-      }
-
-      await deleteCliente(selected.id);
+      await archiveCliente(selected.id, deletePasswordEdit);
       setSelected(null);
       setSelectedId(null);
       setIsEditing(false);
@@ -2881,17 +2883,6 @@ export default function Clientes() {
     return `${minutes}:${String(seconds).padStart(2, "0")}`;
   };
 
-  const delay = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
-  const isStatementTimeoutError = (error: unknown) => {
-    if (!(error instanceof Error)) return false;
-    const message = error.message.toLowerCase();
-    return (
-      message.includes("statement timeout") ||
-      message.includes("canceling statement due to statement timeout") ||
-      message.includes("canceling statement due to user request")
-    );
-  };
-
   const handleImportFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (!file) return;
@@ -2979,53 +2970,21 @@ export default function Clientes() {
 
       setImportStageLabel("Importando registros");
       setImportMessage("Importando registros...");
-      const created: ClienteRow[] = [];
+      const created: Array<ClienteRow & { queue_registration?: ClienteQueueRegistration }> = [];
       let processedImport = 0;
       const totalBatches = Math.ceil(payloads.length / IMPORT_BATCH_SIZE);
-      const upsertBatchWithFallback = async (
-        batch: Array<{
-          codigo: string | null;
-          corte: number | null;
-          venc: number | null;
-          valor: number | null;
-          reajuste_pct: number | null;
-          data_da_ultima_visita: string | null;
-          cep: string | null;
-          empresa: string | null;
-          pessoa: string | null;
-          contato: string | null;
-          grupo: string | null;
-          obs_comercial: string | null;
-          obs: string | null;
-          situacao: string;
-          perfil_visita: string | null;
-          endereco: string | null;
-          complemento: string | null;
-          bairro: string | null;
-          cidade: string | null;
-          uf: string | null;
-        }>,
-      ): Promise<ClienteRow[]> => {
-        try {
-          return await upsertClientes(batch, { skipDataUltimaVisitaSync: true });
-        } catch (error) {
-          if (!isStatementTimeoutError(error) || batch.length <= 1) {
-            throw error;
-          }
-          const half = Math.ceil(batch.length / 2);
-          setImportMessage(`Timeout no lote (${batch.length}). Tentando sublotes menores...`);
-          await delay(150);
-          const first = await upsertBatchWithFallback(batch.slice(0, half));
-          const second = await upsertBatchWithFallback(batch.slice(half));
-          return [...first, ...second];
-        }
-      };
+      const queueReasons = new Map<string, number>();
 
       for (let index = 0; index < payloads.length; index += IMPORT_BATCH_SIZE) {
         const batchNumber = Math.floor(index / IMPORT_BATCH_SIZE) + 1;
         const batch = payloads.slice(index, index + IMPORT_BATCH_SIZE);
         setImportMessage(`Importando lote ${batchNumber}/${totalBatches}...`);
-        const createdBatch = await upsertBatchWithFallback(batch);
+        const createdBatch = await upsertClientes(batch);
+        for (const cliente of createdBatch) {
+          const registration = cliente.queue_registration;
+          if (!registration || registration.registered || registration.reason === "NO_CODE") continue;
+          queueReasons.set(registration.reason, (queueReasons.get(registration.reason) ?? 0) + 1);
+        }
         created.push(...createdBatch);
         processedImport += batch.length;
         setImportProgress(processedImport);
@@ -3074,10 +3033,19 @@ export default function Clientes() {
         setDuplicateQueue((prev) => [...prev, ...mergedDuplicates]);
       }
       await refreshClientesData();
+      const queueSummary = [...queueReasons.entries()]
+        .map(([reason, count]) => `${count} sem fila (${reason})`)
+        .join(", ");
       if (mergedDuplicates.length > 0) {
-        setImportMessage("Existem duplicidades. Escolha o que fazer.");
+        setImportMessage([
+          "Existem duplicidades. Escolha o que fazer.",
+          queueSummary,
+        ].filter(Boolean).join(" "));
       } else if (created.length > 0) {
-        setImportMessage(`Importacao concluida. ${created.length} empresa(s) adicionadas.`);
+        setImportMessage([
+          `Importacao concluida. ${created.length} empresa(s) adicionadas.`,
+          queueSummary,
+        ].filter(Boolean).join(" "));
       } else {
         setImportMessage("Importacao concluida. Nenhum cliente novo encontrado.");
       }
@@ -4572,9 +4540,9 @@ export default function Clientes() {
 
             {canEdit && (
               <div className="mt-4 rounded-xl border border-red-200 bg-red-50/40 p-3">
-                <p className="text-xs font-semibold text-red-600">Excluir empresa</p>
+                <p className="text-xs font-semibold text-red-600">Arquivar empresa</p>
                 <p className="mt-1 text-[11px] text-red-500">
-                  Para excluir, confirme com sua senha de usuario.
+                  Para arquivar, confirme com sua senha de usuario. O historico de visitas sera preservado.
                 </p>
                 <div className="mt-3 flex flex-wrap items-center gap-2">
                   <input
@@ -4590,7 +4558,7 @@ export default function Clientes() {
                     disabled={deletingEdit || !selected}
                     className="rounded-lg border border-red-300 bg-red-500 px-3 py-2 text-xs font-semibold text-white hover:bg-red-600 disabled:opacity-60"
                   >
-                    {deletingEdit ? "Excluindo..." : "Excluir"}
+                    {deletingEdit ? "Arquivando..." : "Arquivar"}
                   </button>
                 </div>
               </div>

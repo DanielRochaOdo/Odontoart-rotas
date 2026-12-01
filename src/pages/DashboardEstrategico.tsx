@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, BarChart3, Building2, CalendarDays, Check, CheckCircle2, Download, Filter, MapPinned, TrendingUp, Users } from "lucide-react";
-import { supabaseDash } from "../lib/supabaseDashboard";
 import { useAuth } from "../context/AuthContext";
 import { formatDateBr } from "../lib/dateFormat";
 import DashboardLegacy from "./Dashboard";
@@ -11,7 +10,7 @@ import { createDashboardLoader, type VisitLite, type AceiteLite, type ClienteLit
 import { DASHBOARD_DATA_CHANGED } from "../lib/dashboardCacheEvents";
 import { startActivePolling } from "../lib/activePolling";
 
-const dashboardLoader = createDashboardLoader(supabaseDash);
+const dashboardLoader = createDashboardLoader();
 
 type TabKey = "visao" | "performance" | "comercial" | "cobertura" | "qualidade";
 type LineMetric = "visitas" | "concluidas" | "vidas";

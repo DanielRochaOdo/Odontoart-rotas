@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import "../pages/fila-glass-v2.css";
 import { BellRing } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
@@ -6,12 +6,10 @@ import {
   acknowledgeFilaNotification,
   fetchFilaPendingNotifications,
   generateFilaCountdownEvents,
-  isMissingFilaBackendError,
   type FilaPendingNotificationRow,
 } from "../lib/filaApi";
 import { formatDateTimeBr } from "../lib/dateFormat";
 import { startActivePolling } from "../lib/activePolling";
-import { createFilaNotificationPoller } from "../lib/filaNotificationPolling";
 
 const buildAlertText = (row: FilaPendingNotificationRow) => {
   const payload = row.payload ?? {};
@@ -66,30 +64,6 @@ const buildAlertText = (row: FilaPendingNotificationRow) => {
   return "Aviso do modulo fila.";
 };
 
-const buildDismissedStorageKey = (userId: string) => `filaAlertsDismissed:${userId}`;
-
-const readDismissedIds = (userId: string | null) => {
-  if (!userId || typeof window === "undefined") return new Set<string>();
-  try {
-    const raw = window.localStorage.getItem(buildDismissedStorageKey(userId));
-    if (!raw) return new Set<string>();
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return new Set<string>();
-    return new Set(parsed.filter((item): item is string => typeof item === "string" && item.trim().length > 0));
-  } catch {
-    return new Set<string>();
-  }
-};
-
-const persistDismissedIds = (userId: string | null, ids: Set<string>) => {
-  if (!userId || typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(buildDismissedStorageKey(userId), JSON.stringify(Array.from(ids)));
-  } catch {
-    // ignore
-  }
-};
-
 const getDisplayCodigo = (row: FilaPendingNotificationRow) => {
   if (row.codigo && row.codigo.trim()) return row.codigo.trim();
   const payloadCode = row.payload?.codigo;
@@ -115,59 +89,34 @@ function FilaAlertsForUser() {
   const [rows, setRows] = useState<FilaPendingNotificationRow[]>([]);
   const [loading, setLoading] = useState(false);
   const [acknowledging, setAcknowledging] = useState(false);
-  const [unavailable, setUnavailable] = useState(false);
-  const [dismissedIds, setDismissedIds] = useState<Set<string>>(() => readDismissedIds(currentUserId));
-  const dismissedIdsRef = useRef<Set<string>>(dismissedIds);
-
-  const setDismissedIdsSync = useCallback(
-    (next: Set<string>) => {
-      dismissedIdsRef.current = next;
-      setDismissedIds(next);
-      persistDismissedIds(currentUserId, next);
-    },
-    [currentUserId],
-  );
-
+  const [error, setError] = useState<string | null>(null);
+  const lastCountdownGenerationAt = useRef(0);
   useEffect(() => {
-    const next = readDismissedIds(currentUserId);
-    dismissedIdsRef.current = next;
-    setDismissedIds(next);
-  }, [currentUserId]);
-
-  useEffect(() => {
-    if (!canView || unavailable || !currentUserId) return;
+    if (!canView || !currentUserId) return;
     let active = true;
-    const poller = createFilaNotificationPoller({
-      scope: `${currentUserId}:${role}`,
-      fetchRows: () => fetchFilaPendingNotifications(50),
-      generate: generateFilaCountdownEvents,
-      receive: (data) => setRows(data.filter((item) => !dismissedIdsRef.current.has(item.event_id))),
-      isActive: () => active,
-    });
     const stop = startActivePolling(async () => {
       setLoading(true);
-      try { await poller.poll(); } finally { if (active) setLoading(false); }
-    }, 30_000, (error) => {
-      if (isMissingFilaBackendError(error as { code?: string; message?: string })) {
-        setUnavailable(true);
-        setRows([]);
+      try {
+        if (Date.now() - lastCountdownGenerationAt.current >= 10 * 60_000) {
+          await generateFilaCountdownEvents();
+          lastCountdownGenerationAt.current = Date.now();
+        }
+        const nextRows = await fetchFilaPendingNotifications(50);
+        if (active) {
+          setError(null);
+          setRows(nextRows);
+        }
+      } finally {
+        if (active) setLoading(false);
       }
+    }, 30_000, (error) => {
+      setError(error instanceof Error ? error.message : String(error));
     });
-    const onDismissed = (event: StorageEvent) => {
-      if (event.key !== buildDismissedStorageKey(currentUserId)) return;
-      const next = readDismissedIds(currentUserId);
-      dismissedIdsRef.current = next;
-      setDismissedIds(next);
-      setRows((previous) => previous.filter((item) => !next.has(item.event_id)));
-    };
-    window.addEventListener("storage", onDismissed);
     return () => {
       active = false;
       stop();
-      poller.close();
-      window.removeEventListener("storage", onDismissed);
     };
-  }, [canView, currentUserId, role, unavailable]);
+  }, [canView, currentUserId]);
 
   const notifications = useMemo(
     () =>
@@ -181,7 +130,7 @@ function FilaAlertsForUser() {
     [rows],
   );
 
-  if (!canView || notifications.length === 0) return null;
+  if (!canView || (notifications.length === 0 && !error)) return null;
 
   return (
     <div className="rotas-fila-v2-alerts fixed inset-0 z-[120] flex items-start justify-center bg-ink/55 px-4 pt-6" role="dialog" aria-modal="true" aria-labelledby="fila-alerts-dialog-title">
@@ -193,7 +142,7 @@ function FilaAlertsForUser() {
           <div className="min-w-0 flex-1">
             <h3 id="fila-alerts-dialog-title" className="text-base font-semibold text-ink">Modulo Fila - avisos</h3>
             <p className="mt-1 text-sm text-ink/80">
-              {notifications.length} aviso(s) pendente(s). Confirme para remover da sua tela.
+              {error ? `Falha ao consultar avisos da Fila: ${error}` : `${notifications.length} aviso(s) pendente(s). Confirme para remover da sua tela.`}
             </p>
             <div className="mt-3 max-h-[60vh] space-y-2 overflow-y-auto pr-1">
               {notifications.map((item) => (
@@ -217,15 +166,14 @@ function FilaAlertsForUser() {
               if (notifications.length === 0 || acknowledging) return;
               setAcknowledging(true);
               const eventIds = notifications.map((item) => item.eventId);
-              const nextDismissedIds = new Set(dismissedIdsRef.current);
-              for (const eventId of eventIds) {
-                nextDismissedIds.add(eventId);
-              }
-              setDismissedIdsSync(nextDismissedIds);
-              setRows([]);
-
               try {
-                await Promise.allSettled(eventIds.map((eventId) => acknowledgeFilaNotification(eventId)));
+                for (const eventId of eventIds) {
+                  await acknowledgeFilaNotification(eventId);
+                  setRows((current) => current.filter((row) => row.event_id !== eventId));
+                }
+                setError(null);
+              } catch (err) {
+                setError(err instanceof Error ? err.message : String(err));
               } finally {
                 setAcknowledging(false);
               }

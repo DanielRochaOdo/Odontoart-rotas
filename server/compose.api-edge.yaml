@@ -1,0 +1,49 @@
+services:
+  api-public:
+    extends:
+      file: compose.yaml
+      service: api
+    environment:
+      APP_ORIGIN: "https://rotas.odontoart.com"
+      AUTH_COOKIE_SECURE: "true"
+
+  api-edge:
+    image: nginx:stable-alpine3.24
+    restart: unless-stopped
+    logging:
+      driver: local
+      options:
+        max-size: "20m"
+        max-file: "5"
+        compress: "true"
+    depends_on:
+      api-public:
+        condition: service_healthy
+    ports:
+      - "${API_EDGE_HOST_PORT:?Set API_EDGE_HOST_PORT in server/.env}:8443"
+    volumes:
+      - type: bind
+        source: ./api-edge/default.conf
+        target: /etc/nginx/conf.d/default.conf
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./api-edge/tls/fullchain.pem
+        target: /etc/nginx/tls/fullchain.pem
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./api-edge/tls/privkey.pem
+        target: /etc/nginx/tls/privkey.pem
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD-SHELL", "wget --quiet --tries=1 --spider http://127.0.0.1:8080/health/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+

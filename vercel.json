@@ -1,5 +1,16 @@
 {
+  "$schema": "https://openapi.vercel.sh/vercel.json",
   "rewrites": [
+    {
+      "source": "/api/:path*",
+      "has": [
+        {
+          "type": "host",
+          "value": "rotas.odontoart.com"
+        }
+      ],
+      "destination": "https://api.rotas.odontoart.com:8443/api/:path*"
+    },
     {
       "source": "/(.*)",
       "destination": "/index.html"

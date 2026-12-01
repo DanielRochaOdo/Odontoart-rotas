@@ -1,0 +1,137 @@
+name: odontoart-migration
+
+x-default-logging: &default-logging
+  driver: local
+  options:
+    max-size: "20m"
+    max-file: "5"
+    compress: "true"
+
+services:
+  database:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    logging: *default-logging
+    environment:
+      POSTGRES_DB: ${DB_NAME:?Set DB_NAME in server/.env}
+      POSTGRES_USER: ${DB_ADMIN_USER:?Set DB_ADMIN_USER in server/.env}
+      POSTGRES_PASSWORD: ${DB_ADMIN_PASSWORD:?Set DB_ADMIN_PASSWORD in server/.env}
+      DB_USER: ${DB_USER:?Set DB_USER in server/.env}
+      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in server/.env}
+      DB_MIGRATOR_USER: ${DB_MIGRATOR_USER:?Set DB_MIGRATOR_USER in server/.env}
+      DB_MIGRATOR_PASSWORD: ${DB_MIGRATOR_PASSWORD:?Set DB_MIGRATOR_PASSWORD in server/.env}
+    volumes:
+      - odontoart_migration_postgres:/var/lib/postgresql/data
+      - ./database-init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    logging: *default-logging
+    depends_on:
+      database:
+        condition: service_healthy
+    environment:
+      DB_HOST: database
+      DB_PORT: 5432
+      DB_NAME: ${DB_NAME:?Set DB_NAME in server/.env}
+      DB_USER: ${DB_USER:?Set DB_USER in server/.env}
+      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in server/.env}
+      DB_RUNTIME_ROLE: ${DB_RUNTIME_ROLE:?Set DB_RUNTIME_ROLE in server/.env}
+      PG_POOL_MAX: ${PG_POOL_MAX:?Set PG_POOL_MAX in server/.env}
+      HOST: 0.0.0.0
+      PORT: 3000
+      APP_ORIGIN: ${APP_ORIGIN:?Set APP_ORIGIN in server/.env}
+      AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:?Set AUTH_COOKIE_SECURE in server/.env}
+      AUTH_SESSION_TTL_SECONDS: ${AUTH_SESSION_TTL_SECONDS:?Set AUTH_SESSION_TTL_SECONDS in server/.env}
+      ODONTOART_TOKEN: ${ODONTOART_TOKEN:?Set ODONTOART_TOKEN in server/.env}
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/health/ready').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  web:
+    build:
+      context: ..
+      dockerfile: server/web.Dockerfile
+    restart: unless-stopped
+    logging: *default-logging
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${WEB_HOST_PORT:?Set WEB_HOST_PORT in server/.env}:80"
+    healthcheck:
+      test: ["CMD-SHELL", "wget --quiet --tries=1 --spider http://127.0.0.1/health/ready"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  kpi-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    stop_grace_period: 90s
+    logging: *default-logging
+    depends_on:
+      database:
+        condition: service_healthy
+    environment:
+      DB_HOST: database
+      DB_PORT: 5432
+      DB_NAME: ${DB_NAME:?Set DB_NAME in server/.env}
+      DB_USER: ${DB_USER:?Set DB_USER in server/.env}
+      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in server/.env}
+      DB_RUNTIME_ROLE: ${DB_RUNTIME_ROLE:?Set DB_RUNTIME_ROLE in server/.env}
+      PG_POOL_MAX: ${KPI_WORKER_POOL_MAX:?Set KPI_WORKER_POOL_MAX in server/.env}
+      KPI_WORKER_CONCURRENCY: ${KPI_WORKER_CONCURRENCY:?Set KPI_WORKER_CONCURRENCY in server/.env}
+      HOST: 0.0.0.0
+      PORT: 3001
+      APP_ORIGIN: ${APP_ORIGIN:?Set APP_ORIGIN in server/.env}
+      AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:?Set AUTH_COOKIE_SECURE in server/.env}
+      AUTH_SESSION_TTL_SECONDS: ${AUTH_SESSION_TTL_SECONDS:?Set AUTH_SESSION_TTL_SECONDS in server/.env}
+      ODONTOART_TOKEN: ${ODONTOART_TOKEN:?Set ODONTOART_TOKEN in server/.env}
+    command: ["node", "dist/kpiSyncWorker.js"]
+
+  migrator:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    profiles: [migration]
+    logging: *default-logging
+    environment:
+      DB_HOST: database
+      DB_PORT: 5432
+      DB_NAME: ${DB_NAME:?Set DB_NAME in server/.env}
+      DB_USER: ${DB_MIGRATOR_USER:?Set DB_MIGRATOR_USER in server/.env}
+      DB_PASSWORD: ${DB_MIGRATOR_PASSWORD:?Set DB_MIGRATOR_PASSWORD in server/.env}
+      DB_RUNTIME_ROLE: ${DB_RUNTIME_ROLE:?Set DB_RUNTIME_ROLE in server/.env}
+      PG_POOL_MAX: 1
+      HOST: 0.0.0.0
+      PORT: 3000
+      APP_ORIGIN: ${APP_ORIGIN:?Set APP_ORIGIN in server/.env}
+      AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:?Set AUTH_COOKIE_SECURE in server/.env}
+      AUTH_SESSION_TTL_SECONDS: ${AUTH_SESSION_TTL_SECONDS:?Set AUTH_SESSION_TTL_SECONDS in server/.env}
+    depends_on:
+      database:
+        condition: service_healthy
+    command: ["node", "dist/migrate.js"]
+
+volumes:
+  odontoart_migration_postgres:

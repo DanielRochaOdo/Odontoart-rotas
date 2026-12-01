@@ -6,7 +6,7 @@ import {
   createRouteStop,
   deleteRoute,
   deleteRouteStop,
-  fetchEmpresasLookup,
+  fetchRouteOptions,
   fetchProfiles,
   fetchRouteStops,
   fetchRoutes,
@@ -30,75 +30,8 @@ const googleMapsUrl = (address: string) =>
 const wazeUrl = (address: string) =>
   `https://waze.com/ul?q=${encodeURIComponent(address)}`;
 
-type RoutesPageLookupsCache = {
-  profiles: { user_id: string; display_name: string | null; role: string }[];
-  empresaOptions: EmpresaLookupRow[];
-  cachedAt: number;
-};
-
-const ROUTES_PAGE_ROUTES_CACHE_KEY = "routesPageRoutesCacheV2";
-const ROUTES_PAGE_LOOKUPS_CACHE_KEY = "routesPageLookupsCacheV2";
-let routesPageRoutesMemoryCache: { routes: Route[]; cachedAt: number } | null = null;
-let routesPageLookupsMemoryCache: RoutesPageLookupsCache | null = null;
-
-const readRoutesPageRoutesCache = () => {
-  if (routesPageRoutesMemoryCache) return routesPageRoutesMemoryCache;
-  try {
-    const raw = sessionStorage.getItem(ROUTES_PAGE_ROUTES_CACHE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<{ routes: Route[]; cachedAt: number }>;
-    if (!Array.isArray(parsed.routes)) return null;
-    const entry = {
-      routes: parsed.routes as Route[],
-      cachedAt: typeof parsed.cachedAt === "number" ? parsed.cachedAt : Date.now(),
-    };
-    routesPageRoutesMemoryCache = entry;
-    return entry;
-  } catch {
-    return null;
-  }
-};
-
-const writeRoutesPageRoutesCache = (routes: Route[]) => {
-  const entry = { routes, cachedAt: Date.now() };
-  routesPageRoutesMemoryCache = entry;
-  try {
-    sessionStorage.setItem(ROUTES_PAGE_ROUTES_CACHE_KEY, JSON.stringify(entry));
-  } catch {
-    // ignore storage failures
-  }
-};
-
-const readRoutesPageLookupsCache = () => {
-  if (routesPageLookupsMemoryCache) return routesPageLookupsMemoryCache;
-  try {
-    const raw = sessionStorage.getItem(ROUTES_PAGE_LOOKUPS_CACHE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<RoutesPageLookupsCache>;
-    if (!Array.isArray(parsed.profiles) || !Array.isArray(parsed.empresaOptions)) return null;
-    const entry: RoutesPageLookupsCache = {
-      profiles: parsed.profiles as RoutesPageLookupsCache["profiles"],
-      empresaOptions: parsed.empresaOptions as EmpresaLookupRow[],
-      cachedAt: typeof parsed.cachedAt === "number" ? parsed.cachedAt : Date.now(),
-    };
-    routesPageLookupsMemoryCache = entry;
-    return entry;
-  } catch {
-    return null;
-  }
-};
-
-const writeRoutesPageLookupsCache = (entry: RoutesPageLookupsCache) => {
-  routesPageLookupsMemoryCache = entry;
-  try {
-    sessionStorage.setItem(ROUTES_PAGE_LOOKUPS_CACHE_KEY, JSON.stringify(entry));
-  } catch {
-    // ignore storage failures
-  }
-};
-
 export default function Routes() {
-  const { role, session } = useAuth();
+  const { role } = useAuth();
   const [routes, setRoutes] = useState<Route[]>([]);
   const [selectedRouteId, setSelectedRouteId] = useState<string | null>(null);
   const [stops, setStops] = useState<RouteStop[]>([]);
@@ -106,7 +39,15 @@ export default function Routes() {
     { user_id: string; display_name: string | null; role: string }[]
   >([]);
   const [empresaOptions, setEmpresaOptions] = useState<EmpresaLookupRow[]>([]);
+  const [empresaOptionsTotal, setEmpresaOptionsTotal] = useState(0);
+  const [empresaQuery, setEmpresaQuery] = useState("");
   const [loadingStops, setLoadingStops] = useState(false);
+  const [loadingEmpresaOptions, setLoadingEmpresaOptions] = useState(false);
+  const [routesError, setRoutesError] = useState<string | null>(null);
+  const [lookupsError, setLookupsError] = useState<string | null>(null);
+  const [empresaOptionsError, setEmpresaOptionsError] = useState<string | null>(null);
+  const [stopsError, setStopsError] = useState<string | null>(null);
+  const [operationError, setOperationError] = useState<string | null>(null);
   const [creatingRoute, setCreatingRoute] = useState(false);
   const [newRoute, setNewRoute] = useState({ name: "", date: "", assigned_to_user_id: "" });
   const [newStop, setNewStop] = useState({ cliente_id: "", stop_order: "", notes: "" });
@@ -118,59 +59,41 @@ export default function Routes() {
       setRoutes([]);
       return;
     }
-    const cached = readRoutesPageRoutesCache();
-    if (cached?.routes.length) {
-      setRoutes(cached.routes);
-      setSelectedRouteId((prev) =>
-        prev && cached.routes.some((route) => route.id === prev)
-          ? prev
-          : cached.routes[0]?.id ?? null,
-      );
-    }
-
+    let active = true;
     const loadRoutes = async () => {
+      setRoutesError(null);
       const data = await fetchRoutes();
+      if (!active) return;
       setRoutes(data);
-      writeRoutesPageRoutesCache(data);
       setSelectedRouteId((prev) =>
         prev && data.some((route) => route.id === prev) ? prev : data[0]?.id ?? null,
       );
     };
 
-    loadRoutes().catch(() => {
-      if (!cached?.routes.length) {
-        setRoutes([]);
-      }
+    void loadRoutes().catch((error: unknown) => {
+      if (!active) return;
+      setRoutes([]);
+      setSelectedRouteId(null);
+      setRoutesError(error instanceof Error ? error.message : String(error));
     });
+    return () => {
+      active = false;
+    };
   }, [canEdit]);
 
   useEffect(() => {
     if (!canEdit) return;
     let active = true;
-    const cached = readRoutesPageLookupsCache();
-    if (cached) {
-      setProfiles(cached.profiles);
-      setEmpresaOptions(cached.empresaOptions);
-    }
-
     const loadLookups = async () => {
+      setLookupsError(null);
       try {
-        const [profilesData, empresaData] = await Promise.all([fetchProfiles(), fetchEmpresasLookup()]);
+        const profilesData = await fetchProfiles();
         if (!active) return;
-        const nextCache: RoutesPageLookupsCache = {
-          profiles: profilesData as { user_id: string; display_name: string | null; role: string }[],
-          empresaOptions: empresaData,
-          cachedAt: Date.now(),
-        };
-        writeRoutesPageLookupsCache(nextCache);
-        setProfiles(nextCache.profiles);
-        setEmpresaOptions(nextCache.empresaOptions);
-      } catch {
+        setProfiles(profilesData);
+      } catch (error) {
         if (!active) return;
-        if (!cached) {
-          setProfiles([]);
-          setEmpresaOptions([]);
-        }
+        setProfiles([]);
+        setLookupsError(error instanceof Error ? error.message : String(error));
       }
     };
 
@@ -183,14 +106,46 @@ export default function Routes() {
   }, [canEdit]);
 
   useEffect(() => {
+    if (!canEdit) return;
+    let active = true;
+    setLoadingEmpresaOptions(true);
+    setEmpresaOptionsError(null);
+    const timer = window.setTimeout(() => {
+      fetchRouteOptions(empresaQuery)
+        .then((result) => {
+          if (!active) return;
+          setEmpresaOptions(result.data);
+          setEmpresaOptionsTotal(result.total);
+        })
+        .catch((error: unknown) => {
+          if (!active) return;
+          setEmpresaOptions([]);
+          setEmpresaOptionsTotal(0);
+          setEmpresaOptionsError(error instanceof Error ? error.message : String(error));
+        })
+        .finally(() => {
+          if (active) setLoadingEmpresaOptions(false);
+        });
+    }, 250);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [canEdit, empresaQuery]);
+
+  useEffect(() => {
     if (!selectedRouteId || !canEdit) {
       setStops([]);
       return;
     }
     setLoadingStops(true);
+    setStopsError(null);
     fetchRouteStops(selectedRouteId)
       .then((data) => setStops(data))
-      .catch(() => setStops([]))
+      .catch((error: unknown) => {
+        setStops([]);
+        setStopsError(error instanceof Error ? error.message : String(error));
+      })
       .finally(() => setLoadingStops(false));
   }, [selectedRouteId, canEdit]);
 
@@ -211,26 +166,31 @@ export default function Routes() {
     event.preventDefault();
     if (!newRoute.name.trim()) return;
     setCreatingRoute(true);
+    setOperationError(null);
     try {
       const created = await createRoute({
         name: newRoute.name.trim(),
         date: newRoute.date || undefined,
         assigned_to_user_id: newRoute.assigned_to_user_id || undefined,
-        created_by: session?.user.id,
       });
       setRoutes((prev) => [created, ...prev]);
       setSelectedRouteId(created.id);
       setNewRoute({ name: "", date: "", assigned_to_user_id: "" });
+    } catch (error) {
+      setOperationError(error instanceof Error ? error.message : String(error));
     } finally {
       setCreatingRoute(false);
     }
   };
 
   const handleDeleteRoute = async (routeId: string) => {
-    await deleteRoute(routeId);
-    setRoutes((prev) => prev.filter((route) => route.id !== routeId));
-    if (selectedRouteId === routeId) {
-      setSelectedRouteId(null);
+    setOperationError(null);
+    try {
+      await deleteRoute(routeId);
+      setRoutes((prev) => prev.filter((route) => route.id !== routeId));
+      if (selectedRouteId === routeId) setSelectedRouteId(null);
+    } catch (error) {
+      setOperationError(error instanceof Error ? error.message : String(error));
     }
   };
 
@@ -238,19 +198,29 @@ export default function Routes() {
     event.preventDefault();
     if (!selectedRouteId) return;
     const stopOrderValue = newStop.stop_order ? Number(newStop.stop_order) : stops.length + 1;
-    const created = await createRouteStop({
-      route_id: selectedRouteId,
-      cliente_id: newStop.cliente_id || undefined,
-      stop_order: stopOrderValue,
-      notes: newStop.notes || undefined,
-    });
-    setStops((prev) => [...prev, created].sort((a, b) => (a.stop_order ?? 0) - (b.stop_order ?? 0)));
-    setNewStop({ cliente_id: "", stop_order: "", notes: "" });
+    setOperationError(null);
+    try {
+      const created = await createRouteStop({
+        route_id: selectedRouteId,
+        cliente_id: newStop.cliente_id || undefined,
+        stop_order: stopOrderValue,
+        notes: newStop.notes || undefined,
+      });
+      setStops((prev) => [...prev, created].sort((a, b) => (a.stop_order ?? 0) - (b.stop_order ?? 0)));
+      setNewStop({ cliente_id: "", stop_order: "", notes: "" });
+    } catch (error) {
+      setOperationError(error instanceof Error ? error.message : String(error));
+    }
   };
 
   const handleDeleteStop = async (stopId: string) => {
-    await deleteRouteStop(stopId);
-    setStops((prev) => prev.filter((stop) => stop.id !== stopId));
+    setOperationError(null);
+    try {
+      await deleteRouteStop(stopId);
+      setStops((prev) => prev.filter((stop) => stop.id !== stopId));
+    } catch (error) {
+      setOperationError(error instanceof Error ? error.message : String(error));
+    }
   };
 
   return (
@@ -261,6 +231,12 @@ export default function Routes() {
           <p className="mt-2 text-sm text-ink/60">Gestao de rotas e paradas comerciais.</p>
         </div>
       </header>
+
+      {routesError || lookupsError || empresaOptionsError || stopsError || operationError ? (
+        <div role="alert" className="rounded-xl border border-red-300 bg-red-50 p-3 text-sm text-red-800">
+          {[routesError, lookupsError, empresaOptionsError, stopsError, operationError].filter(Boolean).join("; ")}
+        </div>
+      ) : null}
 
       <form
         onSubmit={handleCreateRoute}
@@ -362,6 +338,13 @@ export default function Routes() {
               >
                 <label className="flex flex-col gap-1 text-xs font-semibold text-ink/70 md:col-span-2">
                   Empresa
+                  <input
+                    type="search"
+                    value={empresaQuery}
+                    onChange={(event) => setEmpresaQuery(event.target.value)}
+                    className="rounded-lg border border-sea/20 bg-white/90 px-2 py-2 text-sm text-ink outline-none focus:border-sea"
+                    placeholder="Buscar código, empresa, fantasia ou cidade"
+                  />
                   <select
                     value={newStop.cliente_id}
                     onChange={(event) => setNewStop((prev) => ({ ...prev, cliente_id: event.target.value }))}
@@ -374,6 +357,9 @@ export default function Routes() {
                       </option>
                     ))}
                   </select>
+                  <span className="text-[11px] font-normal text-ink/60">
+                    {loadingEmpresaOptions ? "Buscando empresas..." : `${empresaOptions.length} exibidas de ${empresaOptionsTotal}`}
+                  </span>
                 </label>
                 <label className="flex flex-col gap-1 text-xs font-semibold text-ink/70">
                   Ordem

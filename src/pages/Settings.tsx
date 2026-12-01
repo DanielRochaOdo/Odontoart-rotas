@@ -2,18 +2,14 @@
 import { useEffect, useMemo, useState } from "react";
 import "./settings-glass-v2.css";
 import * as XLSX from "xlsx";
-import { LoaderCircle, LogOut, Moon, Pencil, Plus, Power, RotateCcw, Sun, UploadCloud } from "lucide-react";
+import { LoaderCircle, LogOut, Moon, Pencil, Plus, Sun, UploadCloud } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import {
   createManagedUser,
   fetchManagedUserHistorySnapshot,
-  inactivateManagedUser,
   fetchManagedProfiles,
   fetchManagedUserEmails,
-  resetManagedUserAccess,
-  reactivateManagedUser,
   updateManagedProfile,
-  updateManagedUserCredentials,
   type ManagedProfile,
 } from "../lib/settingsApi";
 import {
@@ -28,6 +24,7 @@ import { normalizeSearchText } from "../lib/textNormalize";
 import { deleteLocalAction, getLocalActions, refreshLocalActions, saveLocalAction, subscribeLocalActions, type LocalAction } from "../lib/localActions";
 import {
   executeErpSyncWave,
+  lockErpSyncSection,
   previewErpSyncCodes,
   unlockErpSyncSection,
   type ErpSyncExecuteItem,
@@ -44,7 +41,6 @@ type FormState = {
 
 type VendorFormState = FormState & {
   supervisor_id: string;
-  can_access_pre_cadastro: boolean;
 };
 
 type AssistantFormState = FormState;
@@ -57,7 +53,6 @@ const sortByName = (items: ManagedProfile[]) =>
 
 const normalizeSearch = (value: string) => normalizeSearchText(value);
 const SETTINGS_VIEW_STATE_KEY = "settingsViewStateV1";
-const ERP_SYNC_UNLOCK_STATE_KEY = "erpSyncUnlockStateV1";
 const EVENT_MONTH_LABELS = [
   "Janeiro",
   "Fevereiro",
@@ -118,56 +113,6 @@ const readSettingsViewState = () => {
     };
   } catch {
     return null;
-  }
-};
-
-const isSessionExpiredError = (message: string) => {
-  const normalized = message.toLowerCase();
-  return (
-    normalized.includes("sua sessao foi encerrada") ||
-    normalized.includes("sessao expirada") ||
-    normalized.includes("sessao invalida") ||
-    normalized.includes("unauthorized") ||
-    normalized.includes("status 401") ||
-    normalized.includes("jwt") ||
-    normalized.includes("invalid refresh token") ||
-    normalized.includes("refresh token not found")
-  );
-};
-
-type ErpSyncUnlockStoredState = {
-  unlock_token: string;
-  expires_at: string;
-  user_id: string;
-};
-
-const readErpSyncUnlockStoredState = () => {
-  try {
-    const raw = localStorage.getItem(ERP_SYNC_UNLOCK_STATE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<ErpSyncUnlockStoredState>;
-    if (
-      typeof parsed.unlock_token !== "string" ||
-      typeof parsed.expires_at !== "string" ||
-      typeof parsed.user_id !== "string"
-    ) {
-      return null;
-    }
-    return parsed as ErpSyncUnlockStoredState;
-  } catch {
-    return null;
-  }
-};
-
-const writeErpSyncUnlockStoredState = (state: ErpSyncUnlockStoredState | null) => {
-  try {
-    if (!state) {
-      localStorage.removeItem(ERP_SYNC_UNLOCK_STATE_KEY);
-      return;
-    }
-    localStorage.setItem(ERP_SYNC_UNLOCK_STATE_KEY, JSON.stringify(state));
-  } catch {
-    // ignore storage failures
   }
 };
 
@@ -376,9 +321,6 @@ export default function Settings() {
   const [creatingSupervisor, setCreatingSupervisor] = useState(false);
   const [creatingVendor, setCreatingVendor] = useState(false);
   const [creatingAssistant, setCreatingAssistant] = useState(false);
-  const [resettingUserId, setResettingUserId] = useState<string | null>(null);
-  const [isResetModalOpen, setIsResetModalOpen] = useState(false);
-  const [resetModalTab, setResetModalTab] = useState<TabKey>("VENDEDORES");
   const [eventsLoading, setEventsLoading] = useState(false);
   const [eventsSaving, setEventsSaving] = useState(false);
   const [eventsError, setEventsError] = useState<string | null>(null);
@@ -431,7 +373,6 @@ export default function Settings() {
     email: "",
     password: "",
     supervisor_id: "",
-    can_access_pre_cadastro: false,
   });
   const [assistantForm, setAssistantForm] = useState<AssistantFormState>({
     display_name: "",
@@ -453,7 +394,6 @@ export default function Settings() {
     email: "",
     password: "",
     supervisor_id: "",
-    can_access_pre_cadastro: false,
   });
   const [assistantEdit, setAssistantEdit] = useState<AssistantFormState>({
     display_name: "",
@@ -516,11 +456,6 @@ export default function Settings() {
       ).includes(query),
     );
   }, [searchTerm, assistants, userEmailsByUserId]);
-  const resetModalProfiles = useMemo(() => {
-    if (resetModalTab === "SUPERVISORES") return supervisors;
-    if (resetModalTab === "VENDEDORES") return vendors;
-    return assistants;
-  }, [assistants, resetModalTab, supervisors, vendors]);
   const eventsYear = eventsCalendarCursor.year;
   const eventsMonth = eventsCalendarCursor.month;
   const eventRowsByDate = useMemo(() => {
@@ -600,17 +535,6 @@ export default function Settings() {
   }, [eventsMonth, eventsYear]);
 
   useEffect(() => {
-    if (!isResetModalOpen) return;
-    const handleEsc = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setIsResetModalOpen(false);
-      }
-    };
-    window.addEventListener("keydown", handleEsc);
-    return () => window.removeEventListener("keydown", handleEsc);
-  }, [isResetModalOpen]);
-
-  useEffect(() => {
     if (canManageUsers) return;
     if (activeTab !== "EVENTOS") {
       setActiveTab("EVENTOS");
@@ -621,7 +545,7 @@ export default function Settings() {
     setLoading(true);
     setError(null);
     try {
-      const data = await fetchManagedProfiles({ includeInactive: true });
+      const data = await fetchManagedProfiles();
       setProfiles(data);
       const userIds = data.map((profile) => profile.user_id).filter((value): value is string => Boolean(value));
       const emails = await fetchManagedUserEmails(userIds);
@@ -649,12 +573,12 @@ export default function Settings() {
 
   useEffect(() => {
     if (authLoading) return;
-    if (!canManageUsers || !session?.access_token) {
+    if (!canManageUsers || !session?.user.id) {
       setLoading(false);
       return;
     }
     loadProfiles();
-  }, [authLoading, canManageUsers, session?.access_token]);
+  }, [authLoading, canManageUsers, session?.user.id]);
 
   useEffect(() => {
     try {
@@ -669,43 +593,6 @@ export default function Settings() {
       // ignore storage failures
     }
   }, [activeTab, searchTerm]);
-
-  useEffect(() => {
-    if (authLoading) return;
-
-    if (!canManageUsers || !session?.user.id) return;
-    if (!erpUnlockToken || !erpUnlockExpiresAt) return;
-
-    const expiresAtMs = new Date(erpUnlockExpiresAt).getTime();
-    if (!Number.isFinite(expiresAtMs) || expiresAtMs <= Date.now()) {
-      writeErpSyncUnlockStoredState(null);
-      return;
-    }
-
-    writeErpSyncUnlockStoredState({
-      unlock_token: erpUnlockToken,
-      expires_at: erpUnlockExpiresAt,
-      user_id: session.user.id,
-    });
-  }, [authLoading, canManageUsers, erpUnlockExpiresAt, erpUnlockToken, session?.user.id]);
-
-  useEffect(() => {
-    if (authLoading || !canManageUsers || !session?.user.id || erpUnlockToken) return;
-    const stored = readErpSyncUnlockStoredState();
-    if (!stored) return;
-
-    if (stored.user_id !== session.user.id) return;
-
-    const expiresAtMs = new Date(stored.expires_at).getTime();
-    if (!Number.isFinite(expiresAtMs) || expiresAtMs <= Date.now()) {
-      writeErpSyncUnlockStoredState(null);
-      return;
-    }
-
-    setErpUnlockToken(stored.unlock_token);
-    setErpUnlockExpiresAt(stored.expires_at);
-    setErpUnlockError(null);
-  }, [authLoading, canManageUsers, erpUnlockToken, session?.user.id]);
 
   useEffect(() => {
     if (!erpUnlockToken || !erpUnlockExpiresAt) return;
@@ -772,7 +659,6 @@ export default function Settings() {
       email: "",
       password: "",
       supervisor_id: "",
-      can_access_pre_cadastro: false,
     });
     setAssistantEdit({ display_name: "", email: "", password: "" });
   };
@@ -825,7 +711,6 @@ export default function Settings() {
         password: vendorForm.password,
         role: "VENDEDOR",
         supervisor_id: vendorForm.supervisor_id,
-        can_access_pre_cadastro: vendorForm.can_access_pre_cadastro,
       });
       setProfiles((prev) => [created, ...prev]);
       if (created.user_id && createdEmail) {
@@ -838,7 +723,6 @@ export default function Settings() {
         email: "",
         password: "",
         supervisor_id: "",
-        can_access_pre_cadastro: false,
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Erro ao criar vendedor.");
@@ -896,7 +780,6 @@ export default function Settings() {
       email: "",
       password: "",
       supervisor_id: profile.supervisor_id ?? "",
-      can_access_pre_cadastro: profile.can_access_pre_cadastro ?? false,
     });
   };
 
@@ -920,6 +803,10 @@ export default function Settings() {
       setError("Supervisor nao encontrado.");
       return;
     }
+    if ((supervisorEdit.email || supervisorEdit.password) && !current.user_id) {
+      setError("Supervisor sem usuario vinculado.");
+      return;
+    }
     const nextDisplayName = supervisorEdit.display_name.trim();
     const currentDisplayName = (current.nome ?? current.display_name ?? "").trim();
     if (nextDisplayName !== currentDisplayName) {
@@ -940,20 +827,13 @@ export default function Settings() {
         nome: nextDisplayName,
         supervisor_id: null,
         vendedor_id: null,
+        email: supervisorEdit.email.trim() || null,
+        password: supervisorEdit.password || null,
       });
       setProfiles((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
 
-      if (supervisorEdit.email || supervisorEdit.password) {
-        if (!current.user_id) throw new Error("Supervisor sem usuario vinculado.");
-        const currentUserId = current.user_id;
-        await updateManagedUserCredentials({
-          user_id: currentUserId,
-          email: supervisorEdit.email || null,
-          password: supervisorEdit.password || null,
-        });
-        if (supervisorEdit.email.trim()) {
-          setUserEmailsByUserId((prev) => ({ ...prev, [currentUserId]: supervisorEdit.email.trim() }));
-        }
+      if (supervisorEdit.email.trim() && current.user_id) {
+        setUserEmailsByUserId((prev) => ({ ...prev, [current.user_id!]: supervisorEdit.email.trim() }));
       }
 
       setEditingSupervisorId(null);
@@ -975,6 +855,10 @@ export default function Settings() {
       setError("Vendedor nao encontrado.");
       return;
     }
+    if ((vendorEdit.email || vendorEdit.password) && !current.user_id) {
+      setError("Vendedor sem usuario vinculado.");
+      return;
+    }
     const nextDisplayName = vendorEdit.display_name.trim();
     const currentDisplayName = (current.nome ?? current.display_name ?? "").trim();
     if (nextDisplayName !== currentDisplayName) {
@@ -993,23 +877,15 @@ export default function Settings() {
         id: editingVendorId,
         display_name: nextDisplayName,
         nome: nextDisplayName,
-        can_access_pre_cadastro: vendorEdit.can_access_pre_cadastro,
         supervisor_id: vendorEdit.supervisor_id,
         vendedor_id: null,
+        email: vendorEdit.email.trim() || null,
+        password: vendorEdit.password || null,
       });
       setProfiles((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
 
-      if (vendorEdit.email || vendorEdit.password) {
-        if (!current.user_id) throw new Error("Vendedor sem usuario vinculado.");
-        const currentUserId = current.user_id;
-        await updateManagedUserCredentials({
-          user_id: currentUserId,
-          email: vendorEdit.email || null,
-          password: vendorEdit.password || null,
-        });
-        if (vendorEdit.email.trim()) {
-          setUserEmailsByUserId((prev) => ({ ...prev, [currentUserId]: vendorEdit.email.trim() }));
-        }
+      if (vendorEdit.email.trim() && current.user_id) {
+        setUserEmailsByUserId((prev) => ({ ...prev, [current.user_id!]: vendorEdit.email.trim() }));
       }
 
       setEditingVendorId(null);
@@ -1018,7 +894,6 @@ export default function Settings() {
         email: "",
         password: "",
         supervisor_id: "",
-        can_access_pre_cadastro: false,
       });
       emitProfilesUpdated();
     } catch (err) {
@@ -1035,6 +910,10 @@ export default function Settings() {
     const current = profiles.find((item) => item.id === editingAssistantId) ?? null;
     if (!current) {
       setError("Assistente nao encontrado.");
+      return;
+    }
+    if ((assistantEdit.email || assistantEdit.password) && !current.user_id) {
+      setError("Assistente sem usuario vinculado.");
       return;
     }
     const nextDisplayName = assistantEdit.display_name.trim();
@@ -1057,20 +936,13 @@ export default function Settings() {
         nome: nextDisplayName,
         vendedor_id: null,
         supervisor_id: null,
+        email: assistantEdit.email.trim() || null,
+        password: assistantEdit.password || null,
       });
       setProfiles((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
 
-      if (assistantEdit.email || assistantEdit.password) {
-        if (!current.user_id) throw new Error("Assistente sem usuario vinculado.");
-        const currentUserId = current.user_id;
-        await updateManagedUserCredentials({
-          user_id: currentUserId,
-          email: assistantEdit.email || null,
-          password: assistantEdit.password || null,
-        });
-        if (assistantEdit.email.trim()) {
-          setUserEmailsByUserId((prev) => ({ ...prev, [currentUserId]: assistantEdit.email.trim() }));
-        }
+      if (assistantEdit.email.trim() && current.user_id) {
+        setUserEmailsByUserId((prev) => ({ ...prev, [current.user_id!]: assistantEdit.email.trim() }));
       }
 
       setEditingAssistantId(null);
@@ -1078,89 +950,6 @@ export default function Settings() {
       emitProfilesUpdated();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Erro ao atualizar assistente.");
-    }
-  };
-
-  const handleInactivate = async (profile: ManagedProfile) => {
-    const confirmInactivate = window.confirm(
-      "Tem certeza que deseja inativar este usuario? Ele nao podera mais acessar o sistema.",
-    );
-    if (!confirmInactivate) return;
-    setError(null);
-    try {
-      if (profile.user_id) {
-        await inactivateManagedUser(profile.user_id);
-      }
-      setProfiles((prev) =>
-        prev.map((item) =>
-          item.id === profile.id ? { ...item, is_inactive: true } : item,
-        ),
-      );
-      resetEdits();
-      emitProfilesUpdated();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Erro ao inativar usuario.");
-    }
-  };
-
-  const handleReactivate = async (profile: ManagedProfile) => {
-    if (!profile.user_id) {
-      setError("Perfil sem usuario vinculado para reativacao.");
-      return;
-    }
-    const confirmReactivate = window.confirm(
-      "Tem certeza que deseja ativar este usuario? Ele voltara a ter acesso ao sistema.",
-    );
-    if (!confirmReactivate) return;
-    setError(null);
-    try {
-      await reactivateManagedUser(profile.user_id);
-      setProfiles((prev) =>
-        prev.map((item) =>
-          item.id === profile.id
-            ? { ...item, is_inactive: false }
-            : item,
-        ),
-      );
-      resetEdits();
-      emitProfilesUpdated();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Erro ao reativar usuario.");
-    }
-  };
-
-  const isUserInactive = (profile: ManagedProfile) => Boolean(profile.is_inactive || profile.force_reauth_after);
-
-  const handleResetAccess = async (profile: ManagedProfile) => {
-    if (!profile.user_id) {
-      setError("Perfil sem usuario vinculado para reset de acesso.");
-      return;
-    }
-    if (session?.user.id && profile.user_id === session.user.id) {
-      setError("Nao e permitido resetar a propria sessao por este fluxo.");
-      return;
-    }
-
-    const confirmReset = window.confirm(
-      `Deseja limpar o acesso de ${profile.nome ?? profile.display_name ?? "este usuario"}?\n\nO usuario sera desconectado de todos os dispositivos e precisara entrar novamente.`,
-    );
-    if (!confirmReset) return;
-
-    setResettingUserId(profile.user_id);
-    setError(null);
-    try {
-      await resetManagedUserAccess({ user_id: profile.user_id });
-      window.alert("Acesso limpo com sucesso. O usuario sera desconectado em instantes e precisara entrar novamente.");
-      setIsResetModalOpen(false);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : "Erro ao resetar acesso do usuario.";
-      if (isSessionExpiredError(message)) {
-        setError("Sua sessao expirou para esta operacao. Faca login novamente e tente de novo.");
-        return;
-      }
-      setError(message);
-    } finally {
-      setResettingUserId(null);
     }
   };
 
@@ -1204,7 +993,6 @@ export default function Settings() {
         event_type: eventType,
         event_time: eventTime || null,
         notes: eventNotes.trim() || null,
-        created_by: session?.user.id ?? null,
       });
       setEventsRows((prev) =>
         [...prev, created].sort((left, right) => {
@@ -1273,14 +1061,23 @@ export default function Settings() {
     }
   };
 
-  const handleLockErpSection = () => {
-    setErpUnlockToken(null);
-    setErpUnlockExpiresAt(null);
+  const handleLockErpSection = async () => {
+    if (!erpUnlockToken) return;
+    setErpUnlockLoading(true);
     setErpUnlockError(null);
-    setErpPreview(null);
-    setErpExecuteOffset(0);
-    setErpLastWaveResults([]);
-    setErpExecutionSummary(null);
+    try {
+      await lockErpSyncSection(erpUnlockToken);
+      setErpUnlockToken(null);
+      setErpUnlockExpiresAt(null);
+      setErpPreview(null);
+      setErpExecuteOffset(0);
+      setErpLastWaveResults([]);
+      setErpExecutionSummary(null);
+    } catch (err) {
+      setErpUnlockError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setErpUnlockLoading(false);
+    }
   };
 
   const handleUploadErpCodes = async (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -1535,23 +1332,6 @@ export default function Settings() {
         ))}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {canManageUsers &&
-            (activeTab === "SUPERVISORES" ||
-              activeTab === "VENDEDORES" ||
-              activeTab === "ASSISTENTES") && (
-            <button
-              type="button"
-              onClick={() => {
-                setResetModalTab(activeTab);
-                setIsResetModalOpen(true);
-                setError(null);
-              }}
-              className="inline-flex items-center gap-2 rounded-full border border-amber-300 bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-700 hover:border-amber-400"
-            >
-              <RotateCcw size={13} />
-              Resetar sessao
-            </button>
-          )}
           {activeTab === "EVENTOS" ? (
             <button
               type="button"
@@ -1577,9 +1357,9 @@ export default function Settings() {
               type="button"
               onClick={handleLockErpSection}
               className="rounded-full border border-amber-300 bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-700 hover:border-amber-400 disabled:opacity-50"
-              disabled={!erpHasUnlock}
+              disabled={!erpHasUnlock || erpUnlockLoading}
             >
-              Bloquear secao
+              {erpUnlockLoading ? "Bloqueando..." : "Bloquear secao"}
             </button>
           ) : (
             <>
@@ -1741,15 +1521,9 @@ export default function Settings() {
                           </p>
                           <div className="flex items-center gap-2 text-xs text-ink/60">
                             <span>Supervisor</span>
-                          {isUserInactive(supervisor) ? (
-                            <span className="rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 font-semibold text-amber-700">
-                              Inativo
+                            <span className="rounded-full border border-emerald-300 bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-700">
+                              Ativo
                             </span>
-                          ) : (
-                              <span className="rounded-full border border-emerald-300 bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-700">
-                                Ativo
-                              </span>
-                            )}
                           </div>
                           <p className="text-xs text-ink/60">
                             Email: {getCurrentEmail(supervisor)}
@@ -1765,25 +1539,6 @@ export default function Settings() {
                           >
                             <Pencil size={12} />
                           </button>
-                          {isUserInactive(supervisor) ? (
-                            <button
-                              type="button"
-                              onClick={() => handleReactivate(supervisor)}
-                              className="rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-1 text-xs font-semibold text-emerald-700 hover:border-emerald-300"
-                            >
-                              <Power size={12} />
-                              Reativar
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => handleInactivate(supervisor)}
-                              className="rounded-lg border border-amber-200 bg-amber-50 px-2 py-1 text-xs font-semibold text-amber-700 hover:border-amber-300"
-                            >
-                              <Power size={12} />
-                              Inativar
-                            </button>
-                          )}
                         </div>
                       )}
                     </div>
@@ -1927,15 +1682,9 @@ export default function Settings() {
                           </p>
                           <div className="flex items-center gap-2 text-xs text-ink/60">
                             <span>Supervisor: {vendor.supervisor?.display_name ?? "Nao informado"}</span>
-                            {isUserInactive(vendor) ? (
-                              <span className="rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 font-semibold text-amber-700">
-                                Inativo
-                              </span>
-                            ) : (
-                              <span className="rounded-full border border-emerald-300 bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-700">
-                                Ativo
-                              </span>
-                            )}
+                            <span className="rounded-full border border-emerald-300 bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-700">
+                              Ativo
+                            </span>
                           </div>
                           <p className="text-xs text-ink/60">
                             Email: {getCurrentEmail(vendor)}
@@ -1951,25 +1700,6 @@ export default function Settings() {
                           >
                             <Pencil size={12} />
                           </button>
-                          {isUserInactive(vendor) ? (
-                            <button
-                              type="button"
-                              onClick={() => handleReactivate(vendor)}
-                              className="rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-1 text-xs font-semibold text-emerald-700 hover:border-emerald-300"
-                            >
-                              <Power size={12} />
-                              Reativar
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => handleInactivate(vendor)}
-                              className="rounded-lg border border-amber-200 bg-amber-50 px-2 py-1 text-xs font-semibold text-amber-700 hover:border-amber-300"
-                            >
-                              <Power size={12} />
-                              Inativar
-                            </button>
-                          )}
                         </div>
                       )}
                     </div>
@@ -2087,15 +1817,9 @@ export default function Settings() {
                           </p>
                           <div className="flex items-center gap-2 text-xs text-ink/60">
                             <span>Assistente</span>
-                            {isUserInactive(assistant) ? (
-                              <span className="rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 font-semibold text-amber-700">
-                                Inativo
-                              </span>
-                            ) : (
-                              <span className="rounded-full border border-emerald-300 bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-700">
-                                Ativo
-                              </span>
-                            )}
+                            <span className="rounded-full border border-emerald-300 bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-700">
+                              Ativo
+                            </span>
                           </div>
                           <p className="text-xs text-ink/60">
                             Email: {getCurrentEmail(assistant)}
@@ -2111,25 +1835,6 @@ export default function Settings() {
                           >
                             <Pencil size={12} />
                           </button>
-                          {isUserInactive(assistant) ? (
-                            <button
-                              type="button"
-                              onClick={() => handleReactivate(assistant)}
-                              className="rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-1 text-xs font-semibold text-emerald-700 hover:border-emerald-300"
-                            >
-                              <Power size={12} />
-                              Reativar
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => handleInactivate(assistant)}
-                              className="rounded-lg border border-amber-200 bg-amber-50 px-2 py-1 text-xs font-semibold text-amber-700 hover:border-amber-300"
-                            >
-                              <Power size={12} />
-                              Inativar
-                            </button>
-                          )}
                         </div>
                       )}
                     </div>
@@ -2676,106 +2381,7 @@ export default function Settings() {
         </div>
       )}
 
-      {isResetModalOpen && (
-        <div
-          className="rotas-settings-v2-modal fixed inset-0 z-50 flex items-start justify-center bg-black/40 px-4 pt-6"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="settings-reset-dialog-title"
-          onClick={() => setIsResetModalOpen(false)}
-        >
-          <div
-            className="rotas-settings-v2-dialog w-full max-w-3xl rounded-2xl border border-sea/20 bg-white p-4 shadow-xl"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h3 id="settings-reset-dialog-title" className="font-display text-lg text-ink">Resetar sessao de usuario</h3>
-                <p className="mt-1 text-xs text-ink/60">
-                  Selecione o usuario correto por perfil e limpe apenas a sessao dele.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsResetModalOpen(false)}
-                className="rounded-lg border border-sea/20 bg-white px-2 py-1 text-xs text-ink/70 hover:border-sea"
-              >
-                Fechar
-              </button>
-            </div>
 
-            <div className="mt-3 flex flex-wrap gap-2">
-              {[
-                { key: "SUPERVISORES" as TabKey, label: "Supervisores" },
-                { key: "VENDEDORES" as TabKey, label: "Vendedores" },
-                { key: "ASSISTENTES" as TabKey, label: "Assistentes" },
-              ].map((tab) => (
-                <button
-                  key={tab.key}
-                  type="button"
-                  onClick={() => setResetModalTab(tab.key)}
-                  className={[
-                    "rounded-full px-3 py-1.5 text-xs font-semibold",
-                    resetModalTab === tab.key
-                      ? "bg-sea text-white"
-                      : "border border-sea/30 bg-white text-ink/70 hover:border-sea",
-                  ].join(" ")}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
-
-            <div className="mt-4 max-h-[55vh] space-y-2 overflow-y-auto pr-1">
-              {resetModalProfiles.length === 0 ? (
-                <p className="text-xs text-ink/60">Nenhum usuario encontrado nesta aba.</p>
-              ) : (
-                resetModalProfiles.map((profileItem) => (
-                  <div
-                    key={profileItem.id}
-                    className="rotas-settings-v2-person flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sea/15 bg-sand/20 px-3 py-2"
-                  >
-                    <div>
-                      <p className="text-sm font-semibold text-ink">
-                        {profileItem.nome ?? profileItem.display_name ?? "Sem nome"}
-                        {profileItem.user_id && session?.user.id === profileItem.user_id ? " (voce)" : ""}
-                      </p>
-                      <p className="text-xs text-ink/60">
-                        {profileItem.role === "SUPERVISOR"
-                          ? "Supervisor"
-                          : profileItem.role === "VENDEDOR"
-                            ? "Vendedor"
-                            : "Assistente"}
-                      </p>
-                      <p className="text-xs text-ink/60">Email: {getCurrentEmail(profileItem)}</p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => handleResetAccess(profileItem)}
-                      disabled={
-                        !profileItem.user_id ||
-                        resettingUserId === profileItem.user_id ||
-                        profileItem.user_id === session?.user.id
-                      }
-                      className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2 py-1 text-xs text-amber-700 hover:border-amber-300 disabled:cursor-not-allowed disabled:opacity-60"
-                      title={
-                        !profileItem.user_id
-                          ? "Perfil sem usuario vinculado"
-                          : profileItem.user_id === session?.user.id
-                            ? "Nao e permitido resetar sua propria sessao"
-                            : "Limpar acesso e forcar novo login"
-                      }
-                    >
-                      <RotateCcw size={12} />
-                      {resettingUserId === profileItem.user_id ? "Limpando" : "Resetar acesso"}
-                    </button>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

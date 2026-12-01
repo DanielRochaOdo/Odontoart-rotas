@@ -25,8 +25,7 @@ import {
 import {
   fetchAgendaPageAndCount,
   fetchAgendaForGeneration,
-  fetchAgendaScheduledVisits,
-  fetchAgendaVisitVendors,
+  fetchAgendaVisitData,
   fetchDistinctOptions,
   fetchSupervisores,
   fetchVendedores,
@@ -34,13 +33,15 @@ import {
   type AgendaVisitVendor,
 } from "../lib/agendaApi";
 import { fetchRouteStops, fetchSupervisorLatestVisitByEmpresa } from "../lib/routesApi";
+import { generateAgendaVisits, saveAgendaSchedule } from "../lib/agendaGenerationApi";
+import { fetchKpiImportDetail } from "../lib/kpiImportApi";
+import { NativeApiError, patchNativeApi } from "../lib/nativeApi";
 import type { AgendaRow } from "../types/agenda";
 import { useAgendaFilters } from "../hooks/useAgendaFilters";
 import { compareAgendaRowsByDefaultOrder } from "../lib/agendaOrder";
 import MultiSelectFilter from "../components/agenda/MultiSelectFilter";
 import CategoriaLegendPopover from "../components/agenda/CategoriaLegendPopover";
 import AgendaDrawer from "../components/agenda/AgendaDrawer";
-import { supabase } from "../lib/supabase";
 import { useAuth } from "../context/AuthContext";
 import { onProfilesUpdated } from "../lib/profileEvents";
 import { getActiveLocalActionsForDate, refreshLocalActions, subscribeLocalActions, type LocalAction } from "../lib/localActions";
@@ -329,6 +330,7 @@ type VendorHistoryModalState = {
   codigo: string;
   assignments: Array<{ name: string; visitDate: string | null; completedVidas: number | null }>;
   loading?: boolean;
+  error?: string | null;
 };
 
 type VendorRouteStopDraft = {
@@ -610,13 +612,17 @@ export default function Agenda() {
   const [appliedCompanyAddressQuery, setAppliedCompanyAddressQuery] = useState("");
   const [hasSearched, setHasSearched] = useState(true);
   const [data, setData] = useState<AgendaRow[]>([]);
+  const [visitMetadataLoading, setVisitMetadataLoading] = useState(false);
   const [totalCount, setTotalCount] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [visitMetadataError, setVisitMetadataError] = useState<string | null>(null);
   const [sorting, setSorting] = useState<SortingState>([]);
   const [pageIndex, setPageIndex] = useState(0);
   const [pageSize, setPageSize] = useState(25);
   const [filterOptions, setFilterOptions] = useState<Record<string, string[]>>({});
+  const [filterOptionsError, setFilterOptionsError] = useState<string | null>(null);
+  const [filterOptionsRetry, setFilterOptionsRetry] = useState(0);
   const [selectedRow, setSelectedRow] = useState<AgendaRow | null>(null);
   const [selectedRowId, setSelectedRowId] = useState<string | null>(null);
   const [selectedAgendaIds, setSelectedAgendaIds] = useState<string[]>([]);
@@ -649,14 +655,21 @@ export default function Agenda() {
   const [supervisorFlagByAgendaId, setSupervisorFlagByAgendaId] = useState<
     Record<string, SupervisorEmpresaFlagInfo>
   >({});
+  const [supervisorFlagsLoading, setSupervisorFlagsLoading] = useState(false);
+  const [supervisorFlagsError, setSupervisorFlagsError] = useState<string | null>(null);
+  const [supervisorFlagsRetry, setSupervisorFlagsRetry] = useState(0);
   const [visitDate, setVisitDate] = useState("");
   const [generating, setGenerating] = useState(false);
   const [generateMessage, setGenerateMessage] = useState<string | null>(null);
   const [eventWarning, setEventWarning] = useState<{ date: string; events: RouteEventRow[] } | null>(null);
   const [eventWarningsPreview, setEventWarningsPreview] = useState<RouteEventRow[]>([]);
   const [eventWarningsLoading, setEventWarningsLoading] = useState(false);
+  const [eventWarningsError, setEventWarningsError] = useState<string | null>(null);
+  const [eventWarningsRetry, setEventWarningsRetry] = useState(0);
   const [inactiveCompaniesPreview, setInactiveCompaniesPreview] = useState<InactiveCompanyWarningItem[]>([]);
   const [inactiveWarningsLoading, setInactiveWarningsLoading] = useState(false);
+  const [inactiveWarningsError, setInactiveWarningsError] = useState<string | null>(null);
+  const [inactiveWarningsRetry, setInactiveWarningsRetry] = useState(0);
   const [inactiveWarningChecked, setInactiveWarningChecked] = useState(false);
   const [visitRuleWarningChecked, setVisitRuleWarningChecked] = useState(false);
   const [eventWarningChecked, setEventWarningChecked] = useState(false);
@@ -664,6 +677,8 @@ export default function Agenda() {
   const [visitRuleWarningViewed, setVisitRuleWarningViewed] = useState(false);
   const [eventWarningViewed, setEventWarningViewed] = useState(false);
   const [actionWarningsPreview, setActionWarningsPreview] = useState<LocalAction[]>([]);
+  const [actionWarningsError, setActionWarningsError] = useState<string | null>(null);
+  const [actionWarningsLoading, setActionWarningsLoading] = useState(false);
   const [actionWarningChecked, setActionWarningChecked] = useState(false);
   const [actionWarningViewed, setActionWarningViewed] = useState(false);
   const [actionWarningDetails, setActionWarningDetails] = useState<LocalAction[] | null>(null);
@@ -687,6 +702,7 @@ export default function Agenda() {
   const [columnChipRemovalPageIndex, setColumnChipRemovalPageIndex] = useState(0);
   const [selectedCompaniesModalOpen, setSelectedCompaniesModalOpen] = useState(false);
   const [selectedCompaniesLoading, setSelectedCompaniesLoading] = useState(false);
+  const [selectedCompaniesError, setSelectedCompaniesError] = useState<string | null>(null);
   const [selectedCompanyPreviews, setSelectedCompanyPreviews] = useState<SelectedCompanyPreview[]>([]);
   const [vendorRouteEditors, setVendorRouteEditors] = useState<Record<string, VendorRouteEditorState>>(
     {},
@@ -770,6 +786,7 @@ export default function Agenda() {
     if (!showGenerateModal) {
       setEventWarningsPreview([]);
       setEventWarningsLoading(false);
+      setEventWarningsError(null);
       setInactiveWarningChecked(false);
       setVisitRuleWarningChecked(false);
       setEventWarningChecked(false);
@@ -785,20 +802,24 @@ export default function Agenda() {
     }
     if (!visitDate) {
       setEventWarningsPreview([]);
+      setEventWarningsError(null);
       return;
     }
 
     let active = true;
     setEventWarningsLoading(true);
     setEventWarningsPreview([]);
+    setEventWarningsError(null);
+    setEventWarningChecked(false);
+    setEventWarningViewed(false);
     void fetchRouteEventsByDate(visitDate)
       .then((rows) => {
         if (!active) return;
         setEventWarningsPreview(rows);
       })
-      .catch(() => {
+      .catch((err) => {
         if (!active) return;
-        setEventWarningsPreview([]);
+        setEventWarningsError(err instanceof Error ? err.message : "Erro ao consultar eventos de rota.");
       })
       .finally(() => {
         if (active) setEventWarningsLoading(false);
@@ -807,11 +828,13 @@ export default function Agenda() {
     return () => {
       active = false;
     };
-  }, [showGenerateModal, visitDate]);
+  }, [eventWarningsRetry, showGenerateModal, visitDate]);
 
   useEffect(() => {
     if (!showGenerateModal || !visitDate) {
       setActionWarningsPreview([]);
+      setActionWarningsError(null);
+      setActionWarningsLoading(false);
       setActionWarningChecked(false);
       setActionWarningViewed(false);
       return;
@@ -819,32 +842,57 @@ export default function Agenda() {
     const loadActions = () => {
       setActionWarningsPreview(getActiveLocalActionsForDate(visitDate));
     };
-    void refreshLocalActions().then(loadActions).catch(() => setActionWarningsPreview([]));
-    return subscribeLocalActions(loadActions);
+    let active = true;
+    const refreshActions = () => {
+      setActionWarningsLoading(true);
+      setActionWarningsError(null);
+      void refreshLocalActions()
+        .then(() => {
+          if (active) loadActions();
+        })
+        .catch((error: unknown) => {
+          if (!active) return;
+          setActionWarningsError(error instanceof Error ? error.message : "Erro ao carregar ações de rota.");
+        })
+        .finally(() => {
+          if (active) setActionWarningsLoading(false);
+        });
+    };
+    refreshActions();
+    const unsubscribe = subscribeLocalActions(() => {
+      setActionWarningsError(null);
+      loadActions();
+    });
+    return () => {
+      active = false;
+      unsubscribe();
+    };
   }, [showGenerateModal, visitDate]);
 
   useEffect(() => {
     if (!showGenerateModal) {
       setInactiveCompaniesPreview([]);
+      setInactiveWarningsError(null);
       setInactiveWarningsLoading(false);
       return;
     }
     if (selectedAgendaIds.length === 0) {
       setInactiveCompaniesPreview([]);
+      setInactiveWarningsError(null);
       return;
     }
 
     let active = true;
     setInactiveWarningsLoading(true);
     setInactiveCompaniesPreview([]);
-    void fetchAgendaForGeneration(appliedFilters, selectedAgendaIds)
+    setInactiveWarningsError(null);
+    void fetchAgendaForGeneration(selectedAgendaIds)
       .then((rows) => {
         if (!active) return;
         setInactiveCompaniesPreview(mapInactiveCompanies(rows));
-      })
-      .catch(() => {
+      }).catch((error: unknown) => {
         if (!active) return;
-        setInactiveCompaniesPreview([]);
+        setInactiveWarningsError(error instanceof Error ? error.message : String(error));
       })
       .finally(() => {
         if (active) setInactiveWarningsLoading(false);
@@ -853,7 +901,7 @@ export default function Agenda() {
     return () => {
       active = false;
     };
-  }, [appliedFilters, selectedAgendaIds, showGenerateModal]);
+  }, [inactiveWarningsRetry, selectedAgendaIds, showGenerateModal]);
 
   useEffect(() => {
     if (!showGenerateModal) return;
@@ -1058,38 +1106,6 @@ export default function Agenda() {
       ),
     [vendedores],
   );
-  const supervisorByProfileId = useMemo(
-    () =>
-      new Map<string, string>(
-        supervisores
-          .map((supervisor) => [supervisor.id ?? "", supervisor.display_name ?? ""] as const)
-          .filter(([id, name]) => Boolean(id && name)),
-      ),
-    [supervisores],
-  );
-  const supervisorByUserId = useMemo(
-    () =>
-      new Map<string, string>(
-        supervisores
-          .map((supervisor) => [supervisor.user_id ?? "", supervisor.display_name ?? ""] as const)
-          .filter(([id, name]) => Boolean(id && name)),
-      ),
-    [supervisores],
-  );
-  const supervisorNameByVendorId = useMemo(
-    () =>
-      new Map<string, string>(
-        vendedores.map((vendor) => {
-          const mappedName =
-            (vendor.supervisor_id ? supervisorByProfileId.get(vendor.supervisor_id) : "") ||
-            (vendor.supervisor_id ? supervisorByUserId.get(vendor.supervisor_id) : "") ||
-            "";
-          return [vendor.user_id, mappedName] as const;
-        }),
-      ),
-    [supervisorByProfileId, supervisorByUserId, vendedores],
-  );
-
   const resolveVendorsForAgenda = (agendaId: string, fallback?: string | null) => {
     const visits = (visitVendorsByAgenda[agendaId] ?? scheduledVisitsByAgenda[agendaId] ?? []).filter((visit) =>
       isVendorVisitTypeValue((visit as { visit_type?: string | null }).visit_type),
@@ -1231,23 +1247,20 @@ export default function Agenda() {
     });
 
     try {
-      const visits = await fetchAgendaVisitVendors([row.id]);
+      const { history: visits } = await fetchAgendaVisitData([row.id]);
       setVendorHistoryModal({
         empresa: row.empresa ?? row.nome_fantasia ?? "Sem empresa",
         codigo: row.cod_1 ?? "-",
         assignments: buildVendorHistoryAssignments(visits, fallback),
         loading: false,
       });
-    } catch {
+    } catch (err) {
       setVendorHistoryModal({
         empresa: row.empresa ?? row.nome_fantasia ?? "Sem empresa",
         codigo: row.cod_1 ?? "-",
-        assignments: initialAssignments.map((item) => ({
-          name: item.name,
-          visitDate: item.visitDate,
-          completedVidas: item.completedVidas ?? null,
-        })),
+        assignments: [],
         loading: false,
+        error: err instanceof Error ? err.message : "Erro ao consultar histórico de vendedores.",
       });
     }
   };
@@ -1390,14 +1403,13 @@ export default function Agenda() {
         route_id: stop.routeId,
         stop_order: index + 1,
       }));
-      for (const update of updates) {
-        const { error } = await supabase
-          .from("route_stops")
-          .update({ stop_order: update.stop_order })
-          .eq("id", update.id)
-          .eq("route_id", update.route_id);
-        if (error) throw new Error(error.message);
-      }
+      const routeIds = new Set(updates.map(({ route_id }) => route_id));
+      if (routeIds.size !== 1) throw new Error("As paradas selecionadas pertencem a mais de uma rota.");
+      const routeId = updates[0]?.route_id;
+      if (!routeId) throw new Error("A rota não possui paradas para reordenar.");
+      await patchNativeApi(`/api/routes/${encodeURIComponent(routeId)}/stops/order`, {
+        stop_ids: updates.map(({ id }) => id),
+      });
 
       updateVendorRouteEditor(editorKey, {
         saving: false,
@@ -1504,32 +1516,33 @@ export default function Agenda() {
     let active = true;
 
     const loadOptions = async () => {
-      const startedAt = performance.now();
-      const entries: Array<readonly [string, string[]]> = [];
-      for (const [key, sources] of Object.entries(FILTER_SOURCES)) {
+      setFilterOptionsError(null);
+      try {
+        const entries = await Promise.all(
+          Object.entries(FILTER_SOURCES).map(async ([key, sources]) =>
+            [key, await fetchDistinctOptions(key, sources)] as const,
+          ),
+        );
         if (!active) return;
-        try {
-          const options = await fetchDistinctOptions(key, sources);
-          entries.push([key, options] as const);
-        } catch (error) {
-          entries.push([key, []] as const);
-        }
+        setFilterOptions(Object.fromEntries(entries));
+        setFilterOptionsError(null);
+      } catch (optionError) {
+        if (!active) return;
+        setFilterOptions({});
+        setFilterOptionsError(
+          optionError instanceof Error ? optionError.message : String(optionError),
+        );
       }
-      if (!active) return;
-      const nextOptions: Record<string, string[]> = Object.fromEntries(entries);
-      setFilterOptions(nextOptions);
     };
 
     const timer = window.setTimeout(() => {
-      loadOptions().catch((err) => {
-        void err;
-      });
+      void loadOptions();
     }, 0);
     return () => {
       active = false;
       window.clearTimeout(timer);
     };
-  }, [canAccess]);
+  }, [canAccess, filterOptionsRetry]);
 
   useEffect(() => {
     if (!canGenerate) return;
@@ -1720,13 +1733,17 @@ export default function Agenda() {
     if (agendaIds.length === 0) {
       setScheduledVisitsByAgenda({});
       setVisitVendorsByAgenda({});
+      setVisitMetadataLoading(false);
+      setVisitMetadataError(null);
       return () => {
         active = false;
       };
     }
 
-    Promise.all([fetchAgendaScheduledVisits(agendaIds), fetchAgendaVisitVendors(agendaIds)])
-      .then(([scheduledVisits, vendorVisits]) => {
+    setVisitMetadataLoading(true);
+    setVisitMetadataError(null);
+    fetchAgendaVisitData(agendaIds)
+      .then(({ scheduled: scheduledVisits, history: vendorVisits }) => {
         if (!active) return;
         const groupedScheduled: Record<string, AgendaScheduledVisit[]> = {};
         scheduledVisits.forEach((visit) => {
@@ -1742,11 +1759,14 @@ export default function Agenda() {
         });
         setScheduledVisitsByAgenda(groupedScheduled);
         setVisitVendorsByAgenda(groupedVendors);
+        setVisitMetadataLoading(false);
       })
       .catch((err) => {
         if (active) {
           setScheduledVisitsByAgenda({});
           setVisitVendorsByAgenda({});
+          setVisitMetadataLoading(false);
+          setVisitMetadataError(err instanceof Error ? err.message : "Erro ao carregar visitas relacionadas à Agenda.");
         }
       });
 
@@ -1778,13 +1798,6 @@ export default function Agenda() {
       normalizeSearchText(supervisor.display_name ?? supervisor.user_id ?? "").includes(term),
     );
   }, [supervisorQuery, supervisores]);
-  const selectedSupervisorDisplayNames = useMemo(
-    () =>
-      selectedSupervisorIds
-        .map((id) => supervisores.find((item) => item.user_id === id)?.display_name ?? id)
-        .filter(Boolean),
-    [selectedSupervisorIds, supervisores],
-  );
   const selectedGenerateRows = useMemo(() => {
     const byId = new Map(data.map((row) => [row.id, row] as const));
     return selectedAgendaIds
@@ -1817,6 +1830,7 @@ export default function Agenda() {
   const appliedSupervisorFlagFilters = appliedFilters.columns.supervisor_flag ?? [];
 
   const displayData = useMemo(() => {
+    if (role === "SUPERVISOR" && (supervisorFlagsLoading || supervisorFlagsError)) return [];
     const sortedRows =
       data.length <= 1 || !sorting[0] || sorting[0].id !== "obs"
         ? data
@@ -1852,6 +1866,8 @@ export default function Agenda() {
     role,
     scheduledVisitsByAgenda,
     sorting,
+    supervisorFlagsError,
+    supervisorFlagsLoading,
     supervisorFlagByAgendaId,
   ]);
 
@@ -1877,11 +1893,16 @@ export default function Agenda() {
     let active = true;
     if (agendaIdsForSupervisorFlag.length === 0) {
       setSupervisorFlagByAgendaId({});
+      setSupervisorFlagsLoading(false);
+      setSupervisorFlagsError(null);
       return () => {
         active = false;
       };
     }
 
+    setSupervisorFlagsLoading(true);
+    setSupervisorFlagsError(null);
+    setSupervisorFlagByAgendaId({});
     fetchSupervisorLatestVisitByEmpresa(agendaIdsForSupervisorFlag)
       .then((latestByEmpresa) => {
         if (!active) return;
@@ -1897,14 +1918,19 @@ export default function Agenda() {
         });
         setSupervisorFlagByAgendaId(next);
       })
-      .catch((fetchError) => {
-        if (active) setSupervisorFlagByAgendaId({});
+      .catch((fetchError: unknown) => {
+        if (!active) return;
+        setSupervisorFlagByAgendaId({});
+        setSupervisorFlagsError(fetchError instanceof Error ? fetchError.message : String(fetchError));
+      })
+      .finally(() => {
+        if (active) setSupervisorFlagsLoading(false);
       });
 
     return () => {
       active = false;
     };
-  }, [agendaIdsForSupervisorFlag]);
+  }, [agendaIdsForSupervisorFlag, supervisorFlagsRetry]);
 
   const toggleAgendaSelection = (agendaId: string) => {
     setSelectedAgendaIds((prev) =>
@@ -1915,8 +1941,9 @@ export default function Agenda() {
   const openSelectedCompaniesModal = async () => {
     setSelectedCompaniesModalOpen(true);
     setSelectedCompaniesLoading(true);
+    setSelectedCompaniesError(null);
     try {
-      const rows = await fetchAgendaForGeneration(appliedFilters, selectedAgendaIds);
+      const rows = await fetchAgendaForGeneration(selectedAgendaIds);
       setSelectedCompanyPreviews(
         rows.map((row) => ({
           id: row.id,
@@ -1925,19 +1952,9 @@ export default function Agenda() {
           status: row.situacao ?? "-",
         })),
       );
-    } catch {
-      const byId = new Map(data.map((row) => [row.id, row] as const));
-      setSelectedCompanyPreviews(
-        selectedAgendaIds.map((id) => {
-          const row = byId.get(id);
-          return {
-            id,
-            name: row?.empresa ?? row?.nome_fantasia ?? "Empresa selecionada",
-            code: row?.cod_1 ?? "-",
-            status: row?.situacao ?? "-",
-          };
-        }),
-      );
+    } catch (error) {
+      setSelectedCompanyPreviews([]);
+      setSelectedCompaniesError(error instanceof Error ? error.message : String(error));
     } finally {
       setSelectedCompaniesLoading(false);
     }
@@ -1998,6 +2015,10 @@ export default function Agenda() {
 
   const executeGenerateVisits = async () => {
     if (!canGenerate) return;
+    if (role === "SUPERVISOR" && (supervisorFlagsLoading || supervisorFlagsError)) {
+      setGenerateMessage("O histórico de visitas de supervisão precisa ser carregado antes de gerar visitas.");
+      return;
+    }
     const selectedVendors = vendedores.filter((vendor) => selectedVendorIds.includes(vendor.user_id));
     const selectedSupervisors = supervisores.filter((supervisor) =>
       selectedSupervisorIds.includes(supervisor.user_id),
@@ -2025,242 +2046,32 @@ export default function Agenda() {
     setInactiveCompaniesWarning(null);
 
     try {
-      const rows = await fetchAgendaForGeneration(appliedFilters, selectedAgendaIds);
-      if (rows.length === 0) {
-        setGenerateMessage("Nenhum registro encontrado para gerar visitas.");
-        return;
-      }
-
-      const chunkSize = 500;
-      const agendaIds = rows.map((row) => row.id);
-      const visitBase = new Date(`${visitDate}T12:00:00`);
-      const routeDate = visitDate;
-      const displayDate = new Intl.DateTimeFormat("pt-BR").format(visitBase);
-      if (generationTab === "VENDEDOR") {
-        const vendorNames = Array.from(
-          new Set(
-            selectedVendors
-              .map((vendor) => vendor.display_name ?? vendor.user_id ?? "")
-              .map((name) => name.trim())
-              .filter(Boolean),
-          ),
-        ).join(", ");
-        const supervisorNames = Array.from(
-          new Set(
-            selectedVendors
-              .map((vendor) => supervisorNameByVendorId.get(vendor.user_id) ?? "")
-              .map((name) => name.trim())
-              .filter(Boolean),
-          ),
-        ).join(", ");
-
-        for (const vendor of selectedVendors) {
-          const routeName = `Visitas ${displayDate} - ${vendor.display_name ?? "Vendedor"}`;
-
-          const { data: route, error: routeError } = await supabase
-            .from("routes")
-            .insert({
-              name: routeName,
-              date: routeDate,
-              assigned_to_user_id: vendor.user_id,
-              created_by: session?.user.id ?? null,
-            })
-            .select("id")
-            .single();
-
-          if (routeError || !route) {
-            throw new Error(routeError?.message ?? "Erro ao criar rota de visitas.");
-          }
-
-          const stopRows = rows.map((row, index) => ({
-            route_id: route.id,
-            cliente_id: row.id,
-            stop_order: index + 1,
-          }));
-
-          for (let i = 0; i < stopRows.length; i += chunkSize) {
-            const chunk = stopRows.slice(i, i + chunkSize);
-            const { error: stopError } = await supabase.from("route_stops").insert(chunk);
-            if (stopError) {
-              throw new Error(stopError.message);
-            }
-          }
-
-          const visitRows = rows.map((row) => ({
-            cliente_id: row.id,
-            assigned_to_user_id: vendor.user_id,
-            assigned_to_name: vendor.display_name ?? vendor.user_id,
-            visit_date: routeDate,
-            perfil_visita: row.perfil_visita ?? null,
-            instructions: null,
-            route_id: route.id,
-            visit_type: VISIT_TYPE.VENDEDOR,
-            created_by: session?.user.id ?? null,
-          }));
-
-          for (let i = 0; i < visitRows.length; i += chunkSize) {
-            const chunk = visitRows.slice(i, i + chunkSize);
-            const { error: visitError } = await supabase
-              .from("visits")
-              .upsert(chunk, {
-                onConflict: "cliente_id,assigned_to_user_id,visit_date",
-                ignoreDuplicates: true,
-              });
-
-            if (visitError) {
-              throw new Error(visitError.message);
-            }
-          }
-        }
-
-        for (let i = 0; i < agendaIds.length; i += chunkSize) {
-          const chunkIds = agendaIds.slice(i, i + chunkSize);
-          const { error: updateError } = await supabase
-            .from("clientes")
-            .update({ visit_generated_at: visitBase.toISOString() })
-            .in("id", chunkIds);
-
-          if (updateError) {
-            throw new Error(updateError.message);
-          }
-
-          const { error: vendorError } = await supabase
-            .from("clientes")
-            .update({ vendedor: vendorNames || null, supervisor: supervisorNames || null })
-            .in("id", chunkIds);
-          if (vendorError) {
-            throw new Error(vendorError.message);
-          }
-        }
-
-        const totalVisits = rows.length * selectedVendors.length;
-        setGenerateMessage(
-          `Geradas ${totalVisits} visitas (${rows.length} empresa(s)) para ${selectedVendors.length} vendedor(es).`,
-        );
-      } else {
-        const reasonByAgendaId: Record<string, SupervisorVisitReason> = {};
-        for (const row of rows) {
-          const reason = supervisorReasonByAgendaId[row.id];
+      const generationType = generationTab === "VENDEDOR" ? "VENDEDOR" : "SUPERVISOR";
+      const assigneeUserIds = generationType === "VENDEDOR"
+        ? selectedVendors.map((vendor) => vendor.user_id)
+        : selectedSupervisors.map((supervisor) => supervisor.user_id);
+      const supervisorReasons: { empresa_id: string; reason: SupervisorVisitReason }[] = [];
+      if (generationType === "SUPERVISOR") {
+        for (const empresaId of selectedAgendaIds) {
+          const reason = supervisorReasonByAgendaId[empresaId];
           if (!reason) {
-            setGenerateMessage(
-              `Defina o motivo para todas as empresas. Empresa pendente: ${row.empresa ?? row.nome_fantasia ?? row.id}`,
-            );
+            setGenerateMessage(`Defina o motivo para todas as empresas. Empresa pendente: ${empresaId}`);
             return;
           }
-          reasonByAgendaId[row.id] = reason;
+          supervisorReasons.push({ empresa_id: empresaId, reason });
         }
-
-        for (const supervisor of selectedSupervisors) {
-          const supervisorName = supervisor.display_name ?? supervisor.user_id;
-          const { data: route, error: routeError } = await supabase
-            .from("routes")
-            .insert({
-              name: `Visitas Supervisor ${displayDate} - ${supervisorName}`,
-              date: routeDate,
-              assigned_to_user_id: supervisor.user_id,
-              created_by: session?.user.id ?? null,
-            })
-            .select("id")
-            .single();
-
-          if (routeError || !route) {
-            throw new Error(routeError?.message ?? "Erro ao criar rota de supervisao.");
-          }
-
-          const stopRows = rows.map((row, index) => ({
-            route_id: route.id,
-            cliente_id: row.id,
-            stop_order: index + 1,
-          }));
-
-          for (let i = 0; i < stopRows.length; i += chunkSize) {
-            const chunk = stopRows.slice(i, i + chunkSize);
-            const { error: stopError } = await supabase.from("route_stops").insert(chunk);
-            if (stopError) throw new Error(stopError.message);
-          }
-
-          const upsertedVisitIds: string[] = [];
-          for (let i = 0; i < rows.length; i += chunkSize) {
-            const chunkRows = rows.slice(i, i + chunkSize);
-            const visitRows = chunkRows.map((row) => ({
-              cliente_id: row.id,
-              assigned_to_user_id: supervisor.user_id,
-              assigned_to_name: supervisorName,
-              visit_date: routeDate,
-              perfil_visita: row.perfil_visita ?? null,
-              instructions: null,
-              route_id: route.id,
-              visit_type: VISIT_TYPE.SUPERVISOR_RELACIONAMENTO,
-              supervisor_reason: reasonByAgendaId[row.id],
-              created_by: session?.user.id ?? null,
-            }));
-
-            const { data: upsertedRows, error: visitError } = await supabase
-              .from("visits")
-              .upsert(visitRows, {
-                onConflict: "cliente_id,assigned_to_user_id,visit_date",
-                ignoreDuplicates: false,
-              })
-              .select("id");
-            if (visitError) throw new Error(visitError.message);
-            (upsertedRows ?? []).forEach((row) => {
-              const id = (row as { id?: string }).id;
-              if (id) upsertedVisitIds.push(id);
-            });
-          }
-
-          if (upsertedVisitIds.length === 0) {
-            const { data: fetchedVisits, error: fetchError } = await supabase
-              .from("visits")
-              .select("id")
-              .in("cliente_id", agendaIds)
-              .eq("visit_date", routeDate)
-              .eq("visit_type", VISIT_TYPE.SUPERVISOR_RELACIONAMENTO)
-              .eq("assigned_to_user_id", supervisor.user_id);
-            if (fetchError) throw new Error(fetchError.message);
-            (fetchedVisits ?? []).forEach((row) => {
-              const id = (row as { id?: string }).id;
-              if (id) upsertedVisitIds.push(id);
-            });
-          }
-
-          const uniqueVisitIds = Array.from(new Set(upsertedVisitIds));
-          const linkRows = uniqueVisitIds.map((visitId) => ({
-            visit_id: visitId,
-            supervisor_user_id: supervisor.user_id,
-            created_by: session?.user.id ?? null,
-          }));
-
-          for (let i = 0; i < linkRows.length; i += chunkSize) {
-            const chunk = linkRows.slice(i, i + chunkSize);
-            const { error: linkError } = await supabase
-              .from("visit_supervisors")
-              .upsert(chunk, {
-                onConflict: "visit_id,supervisor_user_id",
-                ignoreDuplicates: true,
-              });
-            if (linkError) throw new Error(linkError.message);
-          }
-        }
-
-        const supervisorNames = selectedSupervisorDisplayNames.join(", ");
-        for (let i = 0; i < agendaIds.length; i += chunkSize) {
-          const chunkIds = agendaIds.slice(i, i + chunkSize);
-          const { error: updateError } = await supabase
-            .from("clientes")
-            .update({
-              visit_generated_at: visitBase.toISOString(),
-              supervisor: supervisorNames || null,
-            })
-            .in("id", chunkIds);
-
-          if (updateError) throw new Error(updateError.message);
-        }
-
-        setGenerateMessage(
-          `Geradas ${rows.length * selectedSupervisors.length} visitas de supervisor (${rows.length} empresa(s)) para ${selectedSupervisors.length} supervisor(es).`,
-        );
       }
+
+      const result = await generateAgendaVisits({
+        visit_date: visitDate,
+        generation_type: generationType,
+        empresa_ids: selectedAgendaIds,
+        assignee_user_ids: assigneeUserIds,
+        supervisor_reasons: supervisorReasons,
+      });
+      setGenerateMessage(
+        `Geradas ${result.generated_visits} visitas para ${result.companies} empresa(s) em ${result.routes} rota(s).`,
+      );
 
       setSelectedAgendaIds([]);
       setSelectedVendorIds([]);
@@ -2273,7 +2084,11 @@ export default function Agenda() {
       clearRoutesModuleDraft();
       setRefreshKey((value) => value + 1);
     } catch (err) {
-      setGenerateMessage(err instanceof Error ? err.message : "Erro ao gerar visitas.");
+      const message = err instanceof Error ? err.message : String(err);
+      const details = err instanceof NativeApiError && err.details !== undefined
+        ? ` Detalhes: ${JSON.stringify(err.details)}`
+        : "";
+      setGenerateMessage(`${message}${details}`);
     } finally {
       setGenerating(false);
     }
@@ -2421,60 +2236,18 @@ export default function Agenda() {
     }
 
     try {
-      const { data: latestRow, error: latestRowError } = await supabase
-        .from("kpi_import_rows")
-        .select("import_id, codigo, vidas_in, vidas_out, categoria, month_key, created_at")
-        .eq("codigo", codigo)
-        .order("created_at", { ascending: false })
-        .limit(1)
-        .maybeSingle();
-
-      if (latestRowError) {
-        throw new Error(latestRowError.message);
-      }
-
-      if (!latestRow) {
-        setKpiImportValuesModal({
-          codigo,
-          empresa,
-          vidasIn: null,
-          vidasOut: null,
-          diferenca: null,
-          categoria: null,
-          monthKey: null,
-          sourceFilename: null,
-          importCreatedAt: null,
-          loading: false,
-          error: "Codigo nao encontrado no historico de importacao do KPI.",
-        });
-        return;
-      }
-
-      const { data: importRow, error: importRowError } = await supabase
-        .from("kpi_imports")
-        .select("id, source_filename, created_at")
-        .eq("id", latestRow.import_id)
-        .maybeSingle();
-
-      if (importRowError) {
-        throw new Error(importRowError.message);
-      }
-
-      const vidasIn = Number(latestRow.vidas_in ?? 0);
-      const vidasOut = Number(latestRow.vidas_out ?? 0);
-      const safeVidasIn = Number.isFinite(vidasIn) ? vidasIn : 0;
-      const safeVidasOut = Number.isFinite(vidasOut) ? vidasOut : 0;
+      const { data } = await fetchKpiImportDetail(codigo);
 
       setKpiImportValuesModal({
         codigo,
         empresa,
-        vidasIn: safeVidasIn,
-        vidasOut: safeVidasOut,
-        diferenca: safeVidasIn - safeVidasOut,
-        categoria: latestRow.categoria ?? null,
-        monthKey: latestRow.month_key ?? null,
-        sourceFilename: importRow?.source_filename ?? null,
-        importCreatedAt: importRow?.created_at ?? null,
+        vidasIn: data.vidas_in,
+        vidasOut: data.vidas_out,
+        diferenca: data.vidas_in - data.vidas_out,
+        categoria: data.categoria,
+        monthKey: data.month_key,
+        sourceFilename: data.source_filename,
+        importCreatedAt: data.import_created_at,
         loading: false,
         error: null,
       });
@@ -2549,18 +2322,13 @@ export default function Agenda() {
       });
     };
 
-    applyLocalInstruction(nextInstructions);
-
     try {
-      const { error: updateVisitsError } = await supabase
-        .from("visits")
-        .update({ instructions: nextInstructions })
-        .eq("id", targetVisitId);
-      if (updateVisitsError) throw new Error(updateVisitsError.message);
-
+      await patchNativeApi(`/api/visits/${encodeURIComponent(targetVisitId)}/instructions`, {
+        instructions: nextInstructions,
+      });
+      applyLocalInstruction(nextInstructions);
       setDetailsInstructionMessage("Instrucoes atualizadas.");
     } catch (err) {
-      applyLocalInstruction(previousInstructions);
       setDetailsInstructionMessage(err instanceof Error ? err.message : "Erro ao salvar instrucoes.");
     } finally {
       setDetailsInstructionSaving(false);
@@ -2620,83 +2388,6 @@ export default function Agenda() {
     };
   };
 
-  const ensureRoute = async (vendorId: string, vendorName: string, dateValue: string) => {
-    const { data: existing, error } = await supabase
-      .from("routes")
-      .select("id")
-      .eq("assigned_to_user_id", vendorId)
-      .eq("date", dateValue)
-      .maybeSingle();
-
-    if (error) {
-      throw new Error(error.message);
-    }
-
-    if (existing?.id) {
-      return existing.id as string;
-    }
-
-    const displayDate = new Intl.DateTimeFormat("pt-BR").format(new Date(`${dateValue}T12:00:00`));
-    const { data: created, error: createError } = await supabase
-      .from("routes")
-      .insert({
-        name: `Visitas ${displayDate} - ${vendorName || "Vendedor"}`,
-        date: dateValue,
-        assigned_to_user_id: vendorId,
-        created_by: session?.user.id ?? null,
-      })
-      .select("id")
-      .single();
-
-    if (createError || !created) {
-      throw new Error(createError?.message ?? "Erro ao criar rota.");
-    }
-
-    return created.id as string;
-  };
-
-  const getNextStopOrder = async (routeId: string) => {
-    const { count, error } = await supabase
-      .from("route_stops")
-      .select("id", { count: "exact", head: true })
-      .eq("route_id", routeId);
-
-    if (error) {
-      throw new Error(error.message);
-    }
-
-    return (count ?? 0) + 1;
-  };
-
-  const ensureRouteStop = async (routeId: string, empresaId: string) => {
-    const { data: existing, error } = await supabase
-      .from("route_stops")
-      .select("id")
-      .eq("route_id", routeId)
-      .eq("cliente_id", empresaId)
-      .maybeSingle();
-
-    if (error) throw new Error(error.message);
-    if (existing?.id) return;
-
-    const stopOrder = await getNextStopOrder(routeId);
-    const { error: insertError } = await supabase.from("route_stops").insert({
-      route_id: routeId,
-      cliente_id: empresaId,
-      stop_order: stopOrder,
-    });
-    if (insertError) throw new Error(insertError.message);
-  };
-
-  const removeRouteStop = async (routeId: string, empresaId: string) => {
-    const { error } = await supabase
-      .from("route_stops")
-      .delete()
-      .eq("route_id", routeId)
-      .eq("cliente_id", empresaId);
-    if (error) throw new Error(error.message);
-  };
-
   const handleScheduleSave = async () => {
     if (!scheduleModalRow) return;
 
@@ -2724,177 +2415,23 @@ export default function Agenda() {
     setScheduleSaving(true);
     setScheduleError(null);
     try {
-      const originalById = new Map(scheduleOriginal.map((visit) => [visit.id, visit]));
-      const draftIds = new Set(scheduleDrafts.filter((item) => item.id).map((item) => item.id as string));
-      const removed = scheduleOriginal.filter((visit) => !draftIds.has(visit.id));
-
-      for (const visit of removed) {
-        if (visit.route_id && visit.cliente_id) {
-          await removeRouteStop(visit.route_id, visit.cliente_id);
-        }
-        const { error } = await supabase.from("visits").delete().eq("id", visit.id);
-        if (error) throw new Error(error.message);
-      }
-
-      for (const draft of scheduleDrafts) {
-        const vendorName =
-          vendorById.get(draft.vendorId) ?? draft.vendorName ?? draft.vendorId ?? "Vendedor";
-        if (!draft.id) {
-          const routeId = await ensureRoute(draft.vendorId, vendorName, draft.date);
-          const perfilPayload = buildVisitPerfilPayload(draft.perfil);
-          const { data, error } = await supabase
-            .from("visits")
-            .insert({
-              cliente_id: scheduleModalRow.id,
-              assigned_to_user_id: draft.vendorId,
-              assigned_to_name: vendorName,
-              visit_date: draft.date,
-              perfil_visita: perfilPayload.perfil_visita,
-              perfil_visita_opcoes: perfilPayload.perfil_visita_opcoes,
-              instructions: null,
-              route_id: routeId,
-              visit_type: VISIT_TYPE.VENDEDOR,
-              created_by: session?.user.id ?? null,
-            })
-            .select("id")
-            .single();
-          if (error || !data) throw new Error(error?.message ?? "Erro ao adicionar visita.");
-          await ensureRouteStop(routeId, scheduleModalRow.id);
-          continue;
-        }
-
-        const original = originalById.get(draft.id);
-        if (!original) continue;
-
-        const vendorChanged = (original.assigned_to_user_id ?? "") !== draft.vendorId;
-        const dateChanged = original.visit_date !== draft.date;
-        const perfilChanged = (original.perfil_visita ?? "") !== draft.perfil;
-
-        if (vendorChanged || dateChanged) {
-          const routeId = await ensureRoute(draft.vendorId, vendorName, draft.date);
-          const perfilPayload = buildVisitPerfilPayload(draft.perfil);
-          if (original.route_id && original.route_id !== routeId && original.cliente_id) {
-            await removeRouteStop(original.route_id, original.cliente_id);
-          }
-          await ensureRouteStop(routeId, scheduleModalRow.id);
-
-          const { error } = await supabase
-            .from("visits")
-            .update({
-              assigned_to_user_id: draft.vendorId,
-              assigned_to_name: vendorName,
-              visit_date: draft.date,
-              perfil_visita: perfilPayload.perfil_visita,
-              perfil_visita_opcoes: perfilPayload.perfil_visita_opcoes,
-              instructions: dateChanged ? null : (original.instructions?.trim() || null),
-              route_id: routeId,
-              visit_type: VISIT_TYPE.VENDEDOR,
-            })
-            .eq("id", draft.id);
-          if (error) throw new Error(error.message);
-        } else if (perfilChanged) {
-          const perfilPayload = buildVisitPerfilPayload(draft.perfil);
-          const { error } = await supabase
-            .from("visits")
-            .update({
-              perfil_visita: perfilPayload.perfil_visita,
-              perfil_visita_opcoes: perfilPayload.perfil_visita_opcoes,
-            })
-            .eq("id", draft.id);
-          if (error) throw new Error(error.message);
-        }
-      }
-
-      const vendorNames = Array.from(
-        new Set(
-          scheduleDrafts
-            .map((draft) => vendorById.get(draft.vendorId) ?? draft.vendorName ?? draft.vendorId ?? "")
-            .map((name) => name.trim())
-            .filter(Boolean),
-        ),
-      ).join(", ");
-      const supervisorNames = Array.from(
-        new Set(
-          scheduleDrafts
-            .map((draft) => supervisorNameByVendorId.get(draft.vendorId) ?? "")
-            .map((name) => name.trim())
-            .filter(Boolean),
-        ),
-      ).join(", ");
-
-      if (scheduleDrafts.length === 0) {
-        const { error } = await supabase
-          .from("clientes")
-          .update({ visit_generated_at: null, vendedor: null, supervisor: null })
-          .eq("id", scheduleModalRow.id);
-        if (error) throw new Error(error.message);
-      } else {
-        const { error } = await supabase
-          .from("clientes")
-          .update({ visit_generated_at: new Date().toISOString() })
-          .eq("id", scheduleModalRow.id)
-          .is("visit_generated_at", null);
-        if (error) throw new Error(error.message);
-
-        const { error: vendorError } = await supabase
-          .from("clientes")
-          .update({ vendedor: vendorNames || null, supervisor: supervisorNames || null })
-          .eq("id", scheduleModalRow.id);
-        if (vendorError) throw new Error(vendorError.message);
-      }
-
-      if (scheduleDrafts.length > 0) {
-        const resolvedPerfilValues = Array.from(
-          new Set(
-            scheduleDrafts
-              .map((draft) => draft.perfil.replace(/\s+/g, " ").trim())
-              .filter((value) => value.length > 0),
-          ),
-        );
-        const resolvedPerfil = resolvedPerfilValues.length > 0 ? resolvedPerfilValues.join(" • ") : null;
-        const currentPerfil = scheduleModalRow.perfil_visita ?? null;
-
-        if (resolvedPerfil !== currentPerfil) {
-          const { error: agendaPerfilError } = await supabase
-            .from("clientes")
-            .update({ perfil_visita: resolvedPerfil })
-            .eq("id", scheduleModalRow.id);
-          if (agendaPerfilError) throw new Error(agendaPerfilError.message);
-
-          setData((prev) =>
-            prev.map((row) =>
-              row.id === scheduleModalRow.id ? { ...row, perfil_visita: resolvedPerfil } : row,
-            ),
-          );
-          setSelectedRow((prev) =>
-            prev?.id === scheduleModalRow.id ? { ...prev, perfil_visita: resolvedPerfil } : prev,
-          );
-        }
-      }
-
+      const saved = await saveAgendaSchedule(scheduleModalRow.id, {
+        visits: scheduleDrafts.map((draft) => ({
+          ...(draft.id ? { id: draft.id } : {}),
+          assigned_to_user_id: draft.vendorId,
+          visit_date: draft.date,
+          ...buildVisitPerfilPayload(draft.perfil),
+        })),
+      });
       setScheduleModalRow(null);
       setScheduleDrafts([]);
       setScheduleOriginal([]);
-      setData((prev) =>
-        prev.map((row) =>
-          row.id === scheduleModalRow.id
-            ? {
-                ...row,
-                vendedor: scheduleDrafts.length ? vendorNames || null : null,
-                supervisor: scheduleDrafts.length ? supervisorNames || null : null,
-              }
-            : row,
-        ),
-      );
-      setSelectedRow((prev) =>
-        prev?.id === scheduleModalRow.id
-          ? {
-              ...prev,
-              vendedor: scheduleDrafts.length ? vendorNames || null : null,
-              supervisor: scheduleDrafts.length ? supervisorNames || null : null,
-            }
-          : prev,
-      );
+      setData((prev) => prev.map((row) => row.id === scheduleModalRow.id
+        ? { ...row, ...saved.company }
+        : row));
+      setSelectedRow((prev) => prev?.id === scheduleModalRow.id
+        ? { ...prev, ...saved.company }
+        : prev);
       setScheduleRefreshKey((prev) => prev + 1);
     } catch (err) {
       setScheduleError(err instanceof Error ? err.message : "Erro ao salvar visitas.");
@@ -3770,6 +3307,37 @@ export default function Agenda() {
         </div>
       </header>
 
+      {filterOptionsError && (
+        <div className="rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-800" role="alert">
+          <p>Falha ao carregar as opções dos filtros da Agenda: {filterOptionsError}</p>
+          <button
+            type="button"
+            onClick={() => setFilterOptionsRetry((value) => value + 1)}
+            className="mt-2 rounded-lg border border-red-400 px-3 py-1.5 text-xs font-semibold hover:bg-red-100"
+          >
+            Tentar novamente
+          </button>
+        </div>
+      )}
+
+      {role === "SUPERVISOR" && supervisorFlagsLoading && (
+        <p className="rounded-xl border border-sea/20 bg-white px-4 py-3 text-sm text-ink/70" role="status">
+          Carregando histórico de visitas de supervisão para os sinalizadores da Agenda...
+        </p>
+      )}
+      {role === "SUPERVISOR" && supervisorFlagsError && (
+        <div className="rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-800" role="alert">
+          <p>Falha ao carregar o histórico de visitas de supervisão: {supervisorFlagsError}</p>
+          <button
+            type="button"
+            onClick={() => setSupervisorFlagsRetry((value) => value + 1)}
+            className="mt-2 rounded-lg border border-red-400 px-3 py-1.5 text-xs font-semibold hover:bg-red-100"
+          >
+            Tentar novamente
+          </button>
+        </div>
+      )}
+
       <section className="p-0">
         <div className="rotas-agenda-v2-shell rounded-3xl border border-sea/15 bg-white/88 p-3 shadow-[0_16px_40px_rgba(2,6,23,0.12)] backdrop-blur md:p-4 dark:border-emerald-400/20 dark:bg-slate-950/95 dark:shadow-[0_16px_40px_rgba(2,6,23,0.28)]">
           <div className="mb-2 border-b border-emerald-400/10 pb-2">
@@ -4576,6 +4144,17 @@ export default function Agenda() {
               <div className="mt-4 min-h-0 overflow-y-auto space-y-2">
                 {selectedCompaniesLoading ? (
                   <p className="py-6 text-center text-xs text-ink/60">Carregando empresas...</p>
+                ) : selectedCompaniesError ? (
+                  <div className="py-6 text-center text-xs text-red-700" role="alert">
+                    <p>Não foi possível carregar as empresas selecionadas: {selectedCompaniesError}</p>
+                    <button
+                      type="button"
+                      onClick={() => void openSelectedCompaniesModal()}
+                      className="mt-3 rounded-lg border border-red-300 px-3 py-1.5 font-semibold hover:bg-red-50"
+                    >
+                      Tentar novamente
+                    </button>
+                  </div>
                 ) : selectedCompanyPreviews.length === 0 ? (
                   <p className="py-6 text-center text-xs text-ink/60">Nenhuma empresa selecionada.</p>
                 ) : (
@@ -4773,6 +4352,19 @@ export default function Agenda() {
                   />
                 </label>
 
+                {inactiveWarningsError && (
+                  <div className="rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-xs text-red-800" role="alert">
+                    <p>Não foi possível verificar as empresas selecionadas: {inactiveWarningsError}</p>
+                    <button
+                      type="button"
+                      onClick={() => setInactiveWarningsRetry((value) => value + 1)}
+                      className="mt-2 rounded-md border border-red-400 px-2 py-1 font-semibold hover:bg-red-100"
+                    >
+                      Tentar novamente
+                    </button>
+                  </div>
+                )}
+
                 {shouldShowWarningBlock && (
                   <div className="rounded-xl border border-sea/20 bg-sand/30 p-3">
                     <p className="text-xs font-semibold text-ink/80">Avisos obrigatorios para confirmar</p>
@@ -4910,6 +4502,14 @@ export default function Agenda() {
                           </button>
                         </div>
                       )}
+                      {eventWarningsError && (
+                        <div role="alert" className="flex items-center justify-between gap-2 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs text-rose-800">
+                          <span>Não foi possível consultar eventos: {eventWarningsError}</span>
+                          <button type="button" onClick={() => setEventWarningsRetry((value) => value + 1)} className="shrink-0 font-semibold underline">
+                            Tentar novamente
+                          </button>
+                        </div>
+                      )}
                     </div>
                   </div>
                 )}
@@ -4956,6 +4556,22 @@ export default function Agenda() {
             {generateMessage && (
               <p className="mt-3 text-xs text-ink/70">{generateMessage}</p>
             )}
+            {actionWarningsError && (
+              <div role="alert" className="mt-3 flex items-center justify-between gap-3 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-xs text-red-800">
+                <span>Não foi possível validar as ações de rota: {actionWarningsError}</span>
+                <button type="button" onClick={() => {
+                  if (!visitDate) return;
+                  setActionWarningsLoading(true);
+                  setActionWarningsError(null);
+                  void refreshLocalActions()
+                    .then(() => setActionWarningsPreview(getActiveLocalActionsForDate(visitDate)))
+                    .catch((error: unknown) => setActionWarningsError(error instanceof Error ? error.message : "Erro ao carregar ações de rota."))
+                    .finally(() => setActionWarningsLoading(false));
+                }} disabled={actionWarningsLoading} className="shrink-0 font-semibold underline disabled:opacity-50">
+                  Tentar novamente
+                </button>
+              </div>
+            )}
 
             <div className="mt-6 flex flex-wrap justify-end gap-2">
               <button
@@ -4977,11 +4593,16 @@ export default function Agenda() {
                   selectedAgendaIds.length === 0 ||
                   !visitDate ||
                   inactiveWarningsLoading ||
+                  Boolean(inactiveWarningsError) ||
+                  (role === "SUPERVISOR" && (supervisorFlagsLoading || Boolean(supervisorFlagsError))) ||
                   eventWarningsLoading ||
+                  Boolean(eventWarningsError) ||
                   (hasInactiveWarning && !inactiveWarningChecked) ||
                   (hasVisitRuleWarning && !visitRuleWarningChecked) ||
                   (hasEventWarning && !eventWarningChecked) ||
                   (hasActionWarning && !actionWarningChecked) ||
+                  actionWarningsLoading ||
+                  Boolean(actionWarningsError) ||
                   generating
                 }
                 className="rounded-lg bg-sea px-4 py-2 text-xs font-semibold text-white hover:bg-seaLight disabled:opacity-60"
@@ -5624,6 +5245,13 @@ export default function Agenda() {
             <p className="mt-2 text-xs text-ink/60">
               Empresa: {vendorHistoryModal.empresa} | COD {vendorHistoryModal.codigo}
             </p>
+            {vendorHistoryModal.loading ? (
+              <p className="mt-4 text-sm text-ink/60">Carregando histórico...</p>
+            ) : vendorHistoryModal.error ? (
+              <p role="alert" className="mt-4 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-700">
+                Falha ao consultar histórico: {vendorHistoryModal.error}
+              </p>
+            ) : (
             <div className="mt-4 space-y-2 text-sm text-ink/80">
               <div className="rounded-xl border border-sea/15 bg-sand/30 px-3 py-2">
                 <p className="text-[11px] font-semibold text-ink/60">Ultimo vendedor</p>
@@ -5650,6 +5278,7 @@ export default function Agenda() {
                 </p>
               </div>
             </div>
+            )}
           </div>
         </div>,
           document.body,
@@ -5748,10 +5377,12 @@ export default function Agenda() {
             <div className="px-4 py-6 text-center text-sm text-ink/60">
               Ajuste os filtros e clique em Buscar.
             </div>
-          ) : loading ? (
+          ) : loading || visitMetadataLoading ? (
             <div className="px-4 py-6 text-center text-sm text-ink/60">Carregando agenda...</div>
           ) : error ? (
             <div className="px-4 py-6 text-center text-sm text-red-500">{error}</div>
+          ) : visitMetadataError ? (
+            <div className="px-4 py-6 text-center text-sm text-red-500">Falha ao carregar dados de visitas: {visitMetadataError}</div>
           ) : displayData.length === 0 ? (
             <div className="px-4 py-6 text-center text-sm text-ink/60">
               {hasActiveCompanySearch ? "Termo nao encontrado." : "Nenhum registro encontrado."}
@@ -6006,7 +5637,7 @@ export default function Agenda() {
 
         <div className="hidden md:block">
           <div className="space-y-2">
-            {loading ? (
+            {loading || visitMetadataLoading ? (
               <div className="rounded-2xl border border-sea/15 bg-white/90 px-4 py-6 text-center text-sm text-ink/60">
                 Carregando agenda...
               </div>
@@ -6017,6 +5648,10 @@ export default function Agenda() {
             ) : error ? (
               <div className="rounded-2xl border border-sea/15 bg-white/90 px-4 py-6 text-center text-sm text-red-500">
                 {error}
+              </div>
+            ) : visitMetadataError ? (
+              <div className="rounded-2xl border border-rose-300 bg-rose-50 px-4 py-6 text-center text-sm text-rose-700">
+                Falha ao carregar dados de visitas: {visitMetadataError}
               </div>
             ) : data.length === 0 ? (
               <div className="rounded-2xl border border-sea/15 bg-white/90 px-4 py-6 text-center text-sm text-ink/60">
@@ -6290,7 +5925,6 @@ export default function Agenda() {
         }}
         canEdit={canEdit}
         canManageInstruction={canManageInstruction}
-        userEmail={session?.user.email ?? null}
         vendorOptions={vendorOptions}
         supervisorOptions={supervisores
           .map((supervisor) => supervisor.display_name)

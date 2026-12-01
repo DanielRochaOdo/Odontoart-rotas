@@ -1,4 +1,4 @@
-import { supabase } from "./supabase";
+import { deleteNativeApi, getNativeApi, postNativeApi } from "./nativeApi";
 
 export type RouteEventType = "TREINAMENTO" | "REUNIAO";
 
@@ -12,60 +12,31 @@ export type RouteEventRow = {
   created_at: string;
 };
 
-export const fetchRouteEventsByYear = async (year: number) => {
-  const from = `${year.toString().padStart(4, "0")}-01-01`;
-  const to = `${year.toString().padStart(4, "0")}-12-31`;
-
-  const { data, error } = await supabase
-    .from("route_events")
-    .select("id, event_date, event_type, event_time, notes, created_by, created_at")
-    .gte("event_date", from)
-    .lte("event_date", to)
-    .order("event_date", { ascending: true })
-    .order("event_time", { ascending: true, nullsFirst: false })
-    .order("created_at", { ascending: true });
-
-  if (error) throw new Error(error.message);
-  return (data ?? []) as RouteEventRow[];
+const fetchRouteEvents = async (query: URLSearchParams) => {
+  const result = await getNativeApi<{ data: RouteEventRow[] }>(`/api/route-events?${query.toString()}`);
+  return result.data;
 };
 
-export const fetchRouteEventsByDate = async (dateKey: string) => {
-  const { data, error } = await supabase
-    .from("route_events")
-    .select("id, event_date, event_type, event_time, notes, created_by, created_at")
-    .eq("event_date", dateKey)
-    .order("event_time", { ascending: true, nullsFirst: false })
-    .order("created_at", { ascending: true });
-
-  if (error) throw new Error(error.message);
-  return (data ?? []) as RouteEventRow[];
+export const fetchRouteEventsByYear = (year: number) => {
+  if (!Number.isInteger(year) || year < 1 || year > 9999) {
+    throw new Error(`Invalid route event year: ${year}`);
+  }
+  const from = `${String(year).padStart(4, "0")}-01-01`;
+  const to = `${String(year).padStart(4, "0")}-12-31`;
+  return fetchRouteEvents(new URLSearchParams({ from, to }));
 };
 
-export const createRouteEvent = async (payload: {
+export const fetchRouteEventsByDate = (dateKey: string) =>
+  fetchRouteEvents(new URLSearchParams({ date: dateKey }));
+
+export const createRouteEvent = (payload: {
   event_date: string;
   event_type: RouteEventType;
   event_time?: string | null;
   notes?: string | null;
-  created_by?: string | null;
 }) => {
-  const { data, error } = await supabase
-    .from("route_events")
-    .insert({
-      event_date: payload.event_date,
-      event_type: payload.event_type,
-      event_time: payload.event_time ?? null,
-      notes: payload.notes ?? null,
-      created_by: payload.created_by ?? null,
-    })
-    .select("id, event_date, event_type, event_time, notes, created_by, created_at")
-    .single();
-
-  if (error) throw new Error(error.message);
-  return data as RouteEventRow;
+  return postNativeApi<RouteEventRow>("/api/route-events", payload);
 };
 
-export const deleteRouteEvent = async (id: string) => {
-  const { error } = await supabase.from("route_events").delete().eq("id", id);
-  if (error) throw new Error(error.message);
-};
-
+export const deleteRouteEvent = (id: string) =>
+  deleteNativeApi(`/api/route-events/${encodeURIComponent(id)}`);

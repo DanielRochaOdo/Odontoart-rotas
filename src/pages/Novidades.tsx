@@ -32,7 +32,7 @@ const formatDate = (value: string) =>
   new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric" }).format(new Date(value));
 
 export default function Novidades() {
-  const { role, session } = useAuth();
+  const { session } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const canManage = session?.user?.email === ADMIN_EMAIL;
   const [filters, setFilters] = useState<SystemNewsFilters>({ from: "", to: "", modulo: "TODOS", tipo: "TODOS", ativo: "TODOS", search: "" });
@@ -66,7 +66,7 @@ export default function Novidades() {
     setLoading(true);
     setError(null);
     try {
-      const result = await fetchSystemNews({ filters, page, role: role as UserRole });
+      const result = await fetchSystemNews({ filters, page });
       setRows(result.rows);
       setCount(result.count);
     } catch (e) {
@@ -74,7 +74,7 @@ export default function Novidades() {
     } finally {
       setLoading(false);
     }
-  }, [filters, page, role]);
+  }, [filters, page]);
 
   useEffect(() => {
     void load();
@@ -92,9 +92,11 @@ export default function Novidades() {
     if (!openNewsId) return;
     const nextRow = rows.find((row) => row.id === openNewsId);
     if (!nextRow || nextRow.isRead) return;
-    void markSystemUpdateAsRead(nextRow.id).then(() => void load()).catch(() => {
-      // ignore read-state failures; content still renders
-    });
+    void markSystemUpdateAsRead(nextRow.id)
+      .then(() => void load())
+      .catch((readError: unknown) => {
+        setError(readError instanceof Error ? `Falha ao marcar a novidade como lida: ${readError.message}` : String(readError));
+      });
   }, [load, openNewsId, rows]);
 
   const resetFilters = () => {
@@ -144,9 +146,7 @@ export default function Novidades() {
       ...form,
       descricao: sanitizeHtml(form.descricao),
       data_publicacao: new Date(form.data_publicacao).toISOString(),
-      created_by: null,
-      updated_by: null,
-    } as never;
+    };
     if (editingRow) {
       await updateSystemNews(editingRow.id, payload);
     } else {

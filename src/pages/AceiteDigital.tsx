@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
-import { supabase } from "../lib/supabase";
 import { useAuth } from "../context/AuthContext";
 import { formatDateBr } from "../lib/dateFormat";
+import { getNativeApi, postNativeApi } from "../lib/nativeApi";
 
 type PendingAcceptanceDate = {
   entry_date: string;
@@ -22,7 +22,7 @@ const formatDate = (value: string | null) => {
 };
 
 const getDateKey = (date: Date) => {
-  // Alinhado ao relogio usado pela regra de liberacao no Supabase.
+  // Alinhado ao relogio usado pela regra de liberacao no backend.
   const parts = new Intl.DateTimeFormat("en-US", {
     timeZone: "America/Fortaleza",
     year: "numeric",
@@ -40,7 +40,7 @@ const formatDateKey = (value: string) => {
 };
 
 export default function AceiteDigital() {
-  const { role, session, profile } = useAuth();
+  const { role, session } = useAuth();
   const isVendor = role === "VENDEDOR";
   const canViewSummary = role === "SUPERVISOR" || role === "ASSISTENTE";
   const canAccess = isVendor || canViewSummary;
@@ -91,13 +91,12 @@ export default function AceiteDigital() {
       try {
         // Fonte única de datas exigidas: a mesma regra do gate SQL da Agenda,
         // sem RLS de visitas e sem truncamento de 1000 linhas no PostgREST.
-        const { data, error } = await supabase.rpc("vendor_acceptance_pending_dates_v1");
-        if (error) throw new Error(error.message);
-        if (!Array.isArray(data)) {
+        const response = await getNativeApi<{ data: unknown }>("/api/aceite-digital/pending-dates");
+        if (!Array.isArray(response.data)) {
           throw new Error("Resposta invalida da verificacao de pendencias.");
         }
 
-        const rows: PendingAcceptanceDate[] = data.map((item: unknown) => {
+        const rows: PendingAcceptanceDate[] = response.data.map((item: unknown) => {
           if (!item || typeof item !== "object") {
             throw new Error("Data de aceite invalida na resposta.");
           }
@@ -139,14 +138,11 @@ export default function AceiteDigital() {
       setSummaryLoading(true);
       setSummaryError(null);
       try {
-        const { data, error } = await supabase
-          .from("aceite_digital")
-          .select("id, vendor_user_id, vendor_name, entry_date, vidas")
-          .eq("entry_date", todayKey)
-          .order("vendor_name", { ascending: true });
-
-        if (error) throw new Error(error.message);
-        setSummaryRows((data ?? []) as DigitalSummaryRow[]);
+        const query = new URLSearchParams({ entryDate: todayKey });
+        const response = await getNativeApi<{ data: DigitalSummaryRow[] }>(
+          `/api/aceite-digital/summary?${query.toString()}`,
+        );
+        setSummaryRows(response.data);
       } catch (err) {
         setSummaryError(err instanceof Error ? err.message : "Erro ao carregar resumo.");
         setSummaryRows([]);
@@ -217,20 +213,10 @@ export default function AceiteDigital() {
     setDigitalSaving(true);
     setDigitalError(null);
     try {
-      const { error } = await supabase.from("aceite_digital").insert({
-        vendor_user_id: session.user.id,
-        vendor_name: profile?.display_name ?? null,
+      await postNativeApi<{ data: DigitalSummaryRow }>("/api/aceite-digital", {
         entry_date: dateKey,
         vidas,
-        created_by: session.user.id,
       });
-
-      if (error) {
-        if (error.code === "23505") {
-          throw new Error("Aceite digital ja registrado para esta data.");
-        }
-        throw new Error(error.message);
-      }
 
       setDigitalVidas("");
       setDigitalRefreshKey((prev) => prev + 1);

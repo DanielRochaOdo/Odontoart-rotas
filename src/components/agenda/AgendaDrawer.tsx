@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { DollarSign, LoaderCircle } from "lucide-react";
 import type { AgendaRow } from "../../types/agenda";
-import { supabase } from "../../lib/supabase";
+import { archiveCliente } from "../../lib/clientesApi";
+import { fetchAgendaVisitData } from "../../lib/agendaApi";
+import { patchNativeApi } from "../../lib/nativeApi";
 import { fetchClienteById } from "../../lib/clientesApi";
-import { syncAgendaRowAcrossModules } from "../../lib/empresaSync";
 import {
   extractOdontoartPlanoValores,
   fetchEmpresaByEmpresaId,
@@ -170,7 +171,6 @@ type AgendaDrawerProps = {
   onClose: () => void;
   canEdit?: boolean;
   canManageInstruction?: boolean;
-  userEmail?: string | null;
   vendorOptions?: { value: string; label: string }[];
   supervisorOptions?: string[];
   onUpdated?: (row: AgendaRow) => void;
@@ -212,7 +212,6 @@ export default function AgendaDrawer({
   onClose,
   canEdit = false,
   canManageInstruction = false,
-  userEmail,
   vendorOptions,
   supervisorOptions,
   onUpdated,
@@ -246,6 +245,7 @@ export default function AgendaDrawer({
   const [scopedInstruction, setScopedInstruction] = useState<string | null>(
     normalizeInstruction(initialFormState?.instructions),
   );
+  const [instructionLoadError, setInstructionLoadError] = useState<string | null>(null);
   const initializedRowRef = useRef<string | null>(null);
   const [draftReady, setDraftReady] = useState(false);
 
@@ -408,36 +408,25 @@ export default function AgendaDrawer({
   useEffect(() => {
     if (!rowId) return;
     let active = true;
+    setInstructionLoadError(null);
 
     const loadScopedInstruction = async () => {
-      const { data, error } = await supabase
-        .from("visits")
-        .select("id, visit_date, instructions")
-        .eq("cliente_id", rowId)
-        .is("completed_at", null)
-        .order("visit_date", { ascending: false })
-        .limit(1);
-
-      if (!active) return;
-      if (error) {
-        setInstructionScopeVisitId(null);
-        setScopedInstruction(null);
+      try {
+        const { scheduled } = await fetchAgendaVisitData([rowId]);
+        if (!active) return;
+        const latest = scheduled[scheduled.length - 1] ?? null;
+        const nextInstruction = normalizeInstruction(latest?.instructions ?? null);
+        setInstructionScopeVisitId(latest?.id ?? null);
+        setScopedInstruction(nextInstruction);
         const savedDraft = draftStorageKey ? localStorage.getItem(draftStorageKey) : null;
         if (!savedDraft || !savedDraft.includes('"instructions"')) {
-          setFormState((prev) => (prev ? { ...prev, instructions: "" } : prev));
+          setFormState((prev) => (prev ? { ...prev, instructions: nextInstruction ?? "" } : prev));
         }
-        return;
-      }
-
-      const latest = (
-        data?.[0] as { id?: string | null; visit_date?: string | null; instructions?: string | null } | undefined
-      ) ?? null;
-      const nextInstruction = normalizeInstruction(latest?.instructions ?? null);
-      setInstructionScopeVisitId(latest?.id ?? null);
-      setScopedInstruction(nextInstruction);
-      const savedDraft = draftStorageKey ? localStorage.getItem(draftStorageKey) : null;
-      if (!savedDraft || !savedDraft.includes('"instructions"')) {
-        setFormState((prev) => (prev ? { ...prev, instructions: nextInstruction ?? "" } : prev));
+      } catch (error) {
+        if (!active) return;
+        const message = error instanceof Error ? error.message : String(error);
+        setInstructionLoadError(message);
+        setStatus(`Falha ao carregar as instruções da visita: ${message}`);
       }
     };
 
@@ -514,6 +503,16 @@ export default function AgendaDrawer({
     setStatus(null);
 
     try {
+      if (canManageInstruction && instructionLoadError) {
+        throw new Error(`Não foi possível confirmar a visita que receberia as instruções: ${instructionLoadError}`);
+      }
+      const nextInstruction = canManageInstruction
+        ? normalizeInstruction(formState.instructions)
+        : scopedInstruction;
+      const instructionsChanged = canManageInstruction && nextInstruction !== scopedInstruction;
+      const instructionWarning = instructionsChanged && !instructionScopeVisitId
+        ? "Instrução não aplicada: sem visita agendada para esta empresa."
+        : null;
       const payload = {
         data_da_ultima_visita: formState.data_da_ultima_visita
           ? new Date(`${formState.data_da_ultima_visita}T12:00:00`).toISOString()
@@ -542,102 +541,21 @@ export default function AgendaDrawer({
         regra_visita_observacao: formState.regra_visita_observacao.trim()
           ? sanitizeRegraVisitaObservation(formState.regra_visita_observacao)
           : null,
-        obs_comercial: formState.obs_contrato_1.trim() || null,
-        instructions: canManageInstruction ? null : row.instructions ?? null,
+        obs_comercial: formState.obs_comercial.trim() || null,
+        obs: formState.obs_contrato_1.trim() || null,
       };
-
-      const { data, error } = await supabase
-        .from("clientes")
-        .update(payload)
-        .eq("id", row.id)
-        .select(
-          "id, data_da_ultima_visita, cod_1:codigo, empresa, cep, pessoa, contato, instructions, perfil_visita, corte, venc, valor, reajuste_pct, competencia, endereco, complemento, bairro, cidade, uf, supervisor, vendedor, nome_fantasia, grupo, situacao, categoria, regra_visita_observacao, obs_contrato_1:obs_comercial, obs_comercial, visit_generated_at, created_at",
-        )
-        .single();
-
-      if (error || !data) {
-        throw new Error(error?.message ?? "Erro ao atualizar dados.");
-      }
-
-      const updatedRow = data as AgendaRow;
-      const nextInstruction = canManageInstruction
-        ? normalizeInstruction(formState.instructions)
-        : scopedInstruction;
-      const instructionsChanged = canManageInstruction && nextInstruction !== scopedInstruction;
-      let instructionWarning: string | null = null;
-
-      if (instructionsChanged) {
-        if (!instructionScopeVisitId) {
-          instructionWarning = "Instrucao nao aplicada: sem visita agendada para esta empresa.";
-        } else {
-          const { error: visitInstructionsError } = await supabase
-            .from("visits")
-            .update({ instructions: nextInstruction })
-            .eq("id", instructionScopeVisitId);
-          if (visitInstructionsError) throw new Error(visitInstructionsError.message);
-          setScopedInstruction(nextInstruction);
-        }
-      }
-
-      const hasChanged = (nextValue: unknown, prevValue: unknown) => (nextValue ?? null) !== (prevValue ?? null);
-      const shouldSyncModules =
-        hasChanged(updatedRow.cod_1, row.cod_1) ||
-        hasChanged(updatedRow.corte, row.corte) ||
-        hasChanged(updatedRow.venc, row.venc) ||
-        hasChanged(updatedRow.valor, row.valor) ||
-        hasChanged((updatedRow as AgendaRow & { reajuste_pct?: number | null }).reajuste_pct, (row as AgendaRow & { reajuste_pct?: number | null }).reajuste_pct) ||
-        hasChanged((updatedRow as AgendaRow & { competencia?: string | null }).competencia, (row as AgendaRow & { competencia?: string | null }).competencia) ||
-        hasChanged(updatedRow.data_da_ultima_visita, row.data_da_ultima_visita) ||
-        hasChanged((updatedRow as AgendaRow & { cep?: string | null }).cep, (row as AgendaRow & { cep?: string | null }).cep) ||
-        hasChanged(updatedRow.empresa, row.empresa) ||
-        hasChanged((updatedRow as AgendaRow & { pessoa?: string | null }).pessoa, (row as AgendaRow & { pessoa?: string | null }).pessoa) ||
-        hasChanged((updatedRow as AgendaRow & { contato?: string | null }).contato, (row as AgendaRow & { contato?: string | null }).contato) ||
-        hasChanged(updatedRow.grupo, row.grupo) ||
-        hasChanged(updatedRow.obs_contrato_1, row.obs_contrato_1) ||
-        hasChanged(updatedRow.nome_fantasia, row.nome_fantasia) ||
-        hasChanged((updatedRow as AgendaRow & { complemento?: string | null }).complemento, (row as AgendaRow & { complemento?: string | null }).complemento) ||
-        hasChanged(updatedRow.perfil_visita, row.perfil_visita) ||
-        hasChanged(updatedRow.situacao, row.situacao) ||
-        hasChanged(updatedRow.categoria, row.categoria) ||
-        hasChanged(
-          (updatedRow as AgendaRow & { regra_visita_observacao?: string | null }).regra_visita_observacao,
-          (row as AgendaRow & { regra_visita_observacao?: string | null }).regra_visita_observacao,
-        ) ||
-        hasChanged(updatedRow.endereco, row.endereco) ||
-        hasChanged(updatedRow.bairro, row.bairro) ||
-        hasChanged(updatedRow.cidade, row.cidade) ||
-        hasChanged(updatedRow.uf, row.uf);
-
-      if (shouldSyncModules) {
-        await syncAgendaRowAcrossModules({
-          id: updatedRow.id,
-          codigo: updatedRow.cod_1,
-          corte: updatedRow.corte,
-          venc: updatedRow.venc,
-          valor: updatedRow.valor,
-          reajuste_pct: (updatedRow as AgendaRow & { reajuste_pct?: number | null }).reajuste_pct ?? null,
-          competencia: (updatedRow as AgendaRow & { competencia?: string | null }).competencia ?? null,
-          data_da_ultima_visita: updatedRow.data_da_ultima_visita,
-          cep: (updatedRow as AgendaRow & { cep?: string | null }).cep ?? null,
-          empresa: updatedRow.empresa,
-          pessoa: (updatedRow as AgendaRow & { pessoa?: string | null }).pessoa ?? null,
-          contato: (updatedRow as AgendaRow & { contato?: string | null }).contato ?? null,
-          grupo: updatedRow.grupo,
-          obs_comercial: (updatedRow as AgendaRow & { obs_comercial?: string | null }).obs_comercial ?? updatedRow.obs_contrato_1,
-          nome_fantasia: updatedRow.nome_fantasia,
-          complemento: (updatedRow as AgendaRow & { complemento?: string | null }).complemento ?? null,
-          perfil_visita: updatedRow.perfil_visita,
-          situacao: updatedRow.situacao,
-          categoria: updatedRow.categoria,
-          regra_visita_observacao:
-            (updatedRow as AgendaRow & { regra_visita_observacao?: string | null }).regra_visita_observacao ?? null,
-          endereco: updatedRow.endereco,
-          bairro: updatedRow.bairro,
-          cidade: updatedRow.cidade,
-          uf: updatedRow.uf,
-        });
-      }
-
+      const updatePayload = {
+        ...payload,
+        ...(instructionsChanged && instructionScopeVisitId
+          ? { instruction_visit_id: instructionScopeVisitId, instructions: nextInstruction }
+          : {}),
+      };
+      const result = await patchNativeApi<{ data: AgendaRow }>(
+        `/api/empresas/${encodeURIComponent(row.id)}`,
+        updatePayload,
+      );
+      const updatedRow = result.data;
+      if (instructionsChanged && instructionScopeVisitId) setScopedInstruction(nextInstruction);
       const updatedRowWithScopedInstruction = {
         ...updatedRow,
         instructions:
@@ -652,7 +570,7 @@ export default function AgendaDrawer({
       setFormState(buildFormState(updatedRowWithScopedInstruction));
       syncPerfilState(updatedRowWithScopedInstruction.perfil_visita ?? "");
       setIsEditing(false);
-      setStatus(instructionWarning ?? (instructionsChanged && !shouldSyncModules ? "Instrucoes atualizadas." : "Dados atualizados."));
+      setStatus(instructionWarning ?? (instructionsChanged ? "Instruções atualizadas." : "Dados atualizados."));
       if (draftStorageKey) {
         try {
           localStorage.removeItem(draftStorageKey);
@@ -674,37 +592,18 @@ export default function AgendaDrawer({
       setStatus("Informe sua senha para excluir.");
       return;
     }
-    if (!userEmail) {
-      setStatus("Email do usuario nao encontrado para confirmacao.");
-      return;
-    }
-
     setDeleting(true);
     setStatus(null);
-
-    const { error: authError } = await supabase.auth.signInWithPassword({
-      email: userEmail,
-      password: deletePassword,
-    });
-
-    if (authError) {
-      setStatus("Senha invalida.");
+    try {
+      await archiveCliente(row.id, deletePassword);
+      setStatus("Empresa arquivada; visitas e histórico foram preservados.");
+      setDeletePassword("");
+      onDeleted?.();
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "Erro ao arquivar empresa.");
+    } finally {
       setDeleting(false);
-      return;
     }
-
-    const { error: deleteError } = await supabase.from("clientes").delete().eq("id", row.id);
-
-    if (deleteError) {
-      setStatus(deleteError.message);
-      setDeleting(false);
-      return;
-    }
-
-    setStatus("Registro excluido.");
-    setDeletePassword("");
-    onDeleted?.();
-    setDeleting(false);
   };
 
   return (
@@ -1160,9 +1059,9 @@ export default function AgendaDrawer({
             </div>
 
             <div className="rounded-xl border border-red-200 bg-red-50/40 p-3">
-              <p className="text-xs font-semibold text-red-600">Excluir registro</p>
+              <p className="text-xs font-semibold text-red-600">Arquivar empresa</p>
               <p className="mt-1 text-[11px] text-red-500">
-                Para excluir, informe sua senha de usuario.
+                Para arquivar, informe sua senha de usuario. As visitas e o historico serao preservados.
               </p>
               <div className="mt-3 flex flex-wrap items-center gap-2">
                 <input
@@ -1178,7 +1077,7 @@ export default function AgendaDrawer({
                   disabled={deleting}
                   className="rounded-lg border border-red-300 bg-red-500 px-3 py-2 text-xs font-semibold text-white hover:bg-red-600 disabled:opacity-60"
                 >
-                  {deleting ? "Excluindo..." : "Excluir"}
+                  {deleting ? "Arquivando..." : "Arquivar"}
                 </button>
               </div>
             </div>
