@@ -45,8 +45,8 @@ class KpiItemError extends Error {
 }
 
 const sleep = (milliseconds: number) => new Promise((resolve) => setTimeout(resolve, milliseconds));
-const normalizeCode = (value: unknown) => String(value ?? "").replace(/\.0+$/, "").trim();
-const normalizedCompanyCodeSql = (column: string) => `regexp_replace(btrim(${column}::text), '\\.0+$', '')`;
+const normalizeCode = (value: unknown) => String(value ?? "").replace(/\.\d+$/, "").trim();
+const normalizedCompanyCodeSql = (column: string) => `regexp_replace(btrim(${column}::text), '\\.[0-9]+$', '')`;
 
 const splitPeriodByCompetence = (from: string, to: string): MovementRange[] => {
   const start = new Date(`${from}T00:00:00.000Z`);

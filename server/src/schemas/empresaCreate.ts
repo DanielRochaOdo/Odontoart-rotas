@@ -1,7 +1,10 @@
 import { z } from "zod";
 
 export const empresaCreateSchema = z.object({
-  codigo: z.string().max(100).nullable().optional(),
+  codigo: z.string().max(100).nullable().optional().refine(
+    (value) => value === null || value === undefined || !/\.\d+$/.test(value.trim()),
+    { message: "O código da empresa não pode conter sufixo decimal." },
+  ),
   corte: z.number().finite().nullable().optional(),
   venc: z.number().finite().nullable().optional(),
   valor: z.number().finite().nullable().optional(),

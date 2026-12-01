@@ -178,7 +178,7 @@ export const registerKpiSyncRoutes = (app: FastifyInstance, database: Pool) => {
           `INSERT INTO public.kpi_sync_run_items (run_id, codigo)
            SELECT $1::uuid, normalized.codigo
            FROM (
-             SELECT DISTINCT regexp_replace(btrim(empresa.codigo::text), '\\.0+$', '') AS codigo
+             SELECT DISTINCT regexp_replace(btrim(empresa.codigo::text), '\\.[0-9]+$', '') AS codigo
              FROM public.empresas empresa
              WHERE empresa.codigo IS NOT NULL AND btrim(empresa.codigo::text) <> ''
            ) normalized
