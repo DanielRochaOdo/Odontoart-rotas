@@ -1,15 +1,4 @@
-import { supabase } from "./supabase";
-
-const ODONTOART_CACHE_TTL_MS = 5 * 60 * 1000;
-const ODONTOART_PROXY_FUNCTION_NAME = "odontoart-empresa-proxy";
-
-type OdontoartPayloadCacheEntry = {
-  payload: unknown;
-  expiresAt: number;
-};
-
-const odontoartPayloadCache = new Map<string, OdontoartPayloadCacheEntry>();
-const odontoartInFlightRequests = new Map<string, Promise<unknown>>();
+import { getNativeApi } from "./nativeApi";
 
 export type OdontoartPlanoCodigo = 2 | 18 | 19 | 20;
 
@@ -318,58 +307,9 @@ const extractEmpresaFromPayload = (payload: unknown): OdontoartEmpresaResponseRo
 const fetchEmpresaPayloadById = async (empresaId: string) => {
   const trimmedEmpresaId = empresaId.trim();
   if (!trimmedEmpresaId) return null as unknown;
-
-  const cached = odontoartPayloadCache.get(trimmedEmpresaId);
-  if (cached && cached.expiresAt > Date.now()) {
-    return cached.payload;
-  }
-
-  const runningRequest = odontoartInFlightRequests.get(trimmedEmpresaId);
-  if (runningRequest) {
-    return runningRequest;
-  }
-
-  const loadPayload = async () => {
-    const remember = (payload: unknown) => {
-      odontoartPayloadCache.set(trimmedEmpresaId, {
-        payload,
-        expiresAt: Date.now() + ODONTOART_CACHE_TTL_MS,
-      });
-      return payload;
-    };
-
-    const fetchViaProxy = async () => {
-      const {
-        data: { session },
-        error: sessionError,
-      } = await supabase.auth.getSession();
-
-      if (sessionError || !session?.access_token) {
-        throw new Error("Sessao expirada. Faca login novamente.");
-      }
-
-      const { data, error } = await supabase.functions.invoke(ODONTOART_PROXY_FUNCTION_NAME, {
-        body: { empresaId: trimmedEmpresaId },
-        headers: {
-          Authorization: `Bearer ${session.access_token}`,
-        },
-      });
-
-      if (error) {
-        throw new Error(error.message || "Falha ao consultar proxy Odontoart.");
-      }
-
-      return data as unknown;
-    };
-
-    return remember(await fetchViaProxy());
-  };
-
-  const request = loadPayload().finally(() => {
-    odontoartInFlightRequests.delete(trimmedEmpresaId);
-  });
-  odontoartInFlightRequests.set(trimmedEmpresaId, request);
-  return request;
+  const query = new URLSearchParams({ empresaId: trimmedEmpresaId });
+  const result = await getNativeApi<{ payload: unknown }>(`/api/erp/empresa?${query.toString()}`);
+  return result.payload;
 };
 
 export const fetchEmpresaByEmpresaId = async (empresaId: string) => {

@@ -1,7 +1,7 @@
 ﻿import { useEffect, useMemo, useState } from "react";
-import { supabase } from "../lib/supabase";
 import { useAuth } from "../context/AuthContext";
 import { formatDateTimeBr } from "../lib/dateFormat";
+import { fetchAuditLogs, type AuditLogRow } from "../lib/auditLogsApi";
 import "./logs-glass-v2.css";
 
 const ACTION_LABELS: Record<string, string> = {
@@ -24,6 +24,7 @@ const TABLE_LABELS: Record<string, string> = {
   clientes: "Empresas",
   profiles: "Usuarios",
   aceite_digital: "Aceite digital",
+  system_news: "Novidades",
   agenda_headers_map: "Agenda (Headers)",
 };
 
@@ -109,18 +110,6 @@ const formatValue = (value: unknown, field?: string) => {
     return keys.length ? `Objeto (${keys.length} campos)` : "-";
   }
   return String(value);
-};
-
-type AuditLogRow = {
-  id: string;
-  table_name: string;
-  action: string;
-  record_id: string | null;
-  user_id: string | null;
-  user_name: string | null;
-  old_data: Record<string, unknown> | null;
-  new_data: Record<string, unknown> | null;
-  created_at: string;
 };
 
 type DiffRow = {
@@ -244,23 +233,9 @@ export default function Logs() {
       setLoading(true);
       setError(null);
       try {
-        let query = supabase
-          .from("audit_logs")
-          .select("id, table_name, action, record_id, user_id, user_name, old_data, new_data, created_at")
-          .order("created_at", { ascending: false })
-          .limit(200);
-
-        if (filterAction !== "all") {
-          query = query.eq("action", filterAction);
-        }
-        if (filterTable !== "all") {
-          query = query.eq("table_name", filterTable);
-        }
-
-        const { data, error: supaError } = await query;
+        const { rows } = await fetchAuditLogs(filterAction, filterTable);
         if (!active) return;
-        if (supaError) throw new Error(supaError.message);
-        setLogs((data ?? []) as AuditLogRow[]);
+        setLogs(rows);
       } catch (err) {
         if (!active) return;
         setError(err instanceof Error ? err.message : "Erro ao carregar logs.");

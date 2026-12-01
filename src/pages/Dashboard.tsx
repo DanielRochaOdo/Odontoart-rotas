@@ -1,18 +1,18 @@
 import { useEffect, useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight, LoaderCircle } from "lucide-react";
-import { supabase } from "../lib/supabase";
-import { supabaseDash } from "../lib/supabaseDashboard";
 import { useAuth } from "../context/AuthContext";
 import { formatDateBr } from "../lib/dateFormat";
 import { normalizeText } from "../lib/textNormalize";
 import { SUPERVISOR_VISIT_REASON_OPTIONS, VISIT_TYPE } from "../lib/supervisorVisits";
 import DashboardModal from "../components/DashboardModal";
-import { createDashboardLoader } from "../lib/dashboardData";
+import { createDashboardLoader, fetchDashboardCompaniesByIds, fetchDashboardVisits } from "../lib/dashboardData";
+import { getNativeApi } from "../lib/nativeApi";
 import { startActivePolling } from "../lib/activePolling";
 import { DASHBOARD_DATA_CHANGED } from "../lib/dashboardCacheEvents";
 import { getLocalActionCompletions, getLocalActions, refreshLocalActionCompletions, refreshLocalActions, subscribeLocalActions, type LocalAction, type LocalActionCompletion } from "../lib/localActions";
+import { fetchVendorRouteReleases } from "../lib/vendorRouteReleasesApi";
 
-const dashboardLoader = createDashboardLoader(supabaseDash);
+const dashboardLoader = createDashboardLoader();
 
 const formatNumber = (value: number) => new Intl.NumberFormat("pt-BR").format(value);
 const startOfWeek = (date: Date) => {
@@ -40,16 +40,8 @@ const parseVisitDate = (row: { data_da_ultima_visita: string | null }) => {
   return null;
 };
 
-const formatOrValues = (values: string[]) =>
-  values.map((value) => `"${value.replace(/"/g, '\\"')}"`).join(",");
-
 const normalizeKey = (value: string) =>
   normalizeText(value, { letterCase: "upper" });
-
-const applyVendorVisitTypeScope = <TQuery,>(query: TQuery) =>
-  (query as TQuery & { or: (filters: string) => TQuery }).or(
-    `visit_type.eq.${VISIT_TYPE.VENDEDOR},visit_type.is.null`,
-  );
 
 const SHOW_NEXT_ROUTE_BLOCK = false;
 const SESSION_EXPIRED_FRIENDLY_MESSAGE = "Sua sessao foi encerrada. Faca login novamente.";
@@ -119,10 +111,6 @@ type VendorNextRoutePreview = {
   }>;
 };
 
-type NeighborhoodVidasRow = {
-  bairro: string;
-  vidas: number;
-};
 type ScheduledProgress = {
   scheduled: number;
   completed: number;
@@ -385,6 +373,8 @@ export default function Dashboard() {
   const [supervisores, setSupervisores] = useState<
     { id: string; user_id: string | null; display_name: string | null }[]
   >([]);
+  const [supervisorLookupError, setSupervisorLookupError] = useState<string | null>(null);
+  const [vendorLookupError, setVendorLookupError] = useState<string | null>(null);
   const [selectedSupervisorId, setSelectedSupervisorId] = useState<string>("all");
   const [supervisorVisitFilterUserId, setSupervisorVisitFilterUserId] = useState<string>("all");
   const [vendedores, setVendedores] = useState<
@@ -430,7 +420,6 @@ export default function Dashboard() {
   const [nextRoutePreviewLoading, setNextRoutePreviewLoading] = useState(false);
   const [nextRoutePreviewError, setNextRoutePreviewError] = useState<string | null>(null);
   const [showNextRouteModal, setShowNextRouteModal] = useState(false);
-  const [topNeighborhoodsByVidas, setTopNeighborhoodsByVidas] = useState<NeighborhoodVidasRow[]>([]);
   const [supervisorVisitSummary, setSupervisorVisitSummary] = useState<SupervisorVisitDashboardSummary>({
     realizadas: 0,
     pendentes: 0,
@@ -446,6 +435,7 @@ export default function Dashboard() {
   const [localActionsVersion, setLocalActionsVersion] = useState(0);
   const [localActionRouteDates, setLocalActionRouteDates] = useState<string[]>([]);
   const [localActionRouteCompanies, setLocalActionRouteCompanies] = useState<Record<string, string>>({});
+  const [localActionRouteError, setLocalActionRouteError] = useState<string | null>(null);
   const [localActionTeamAssignments, setLocalActionTeamAssignments] = useState<LocalActionRouteAssignment[]>([]);
   const [selectedActionVendor, setSelectedActionVendor] = useState<ActionVendor | null>(null);
   const [actionCalendarMonth, setActionCalendarMonth] = useState(() => toLocalDateInput(startOfMonth(new Date())).slice(0, 7));
@@ -463,6 +453,8 @@ export default function Dashboard() {
     if (!activeVendorId) return null;
     return vendedores.find((vendor) => vendor.user_id === activeVendorId)?.display_name ?? null;
   }, [activeVendorId, vendedores]);
+  const loadDashboardVendors = (supervisorId: string | null = null) =>
+    dashboardLoader.vendors({ userId: session?.user.id ?? "", role: role ?? "" }, supervisorId);
   const todayKey = useMemo(() => toLocalDateInput(new Date()), []);
   const monthStartKey = useMemo(() => toLocalDateInput(startOfMonth(new Date())), []);
   const monthEndKey = useMemo(() => toLocalDateInput(new Date()), []);
@@ -584,38 +576,28 @@ export default function Dashboard() {
     setActionClientsError(null);
     const loadActionClients = async () => {
       const dates = [...selectedActionDates].sort();
-      const { data: visits, error: visitsError } = await supabase
-        .from("visits")
-        .select("id, cliente_id, visit_date, assigned_to_user_id, assigned_to_name, completed_at, no_visit_reason, no_visit_observation")
-        .eq("assigned_to_user_id", selectedActionVendor.id)
-        .in("visit_date", dates)
-        .order("visit_date", { ascending: true });
-      if (visitsError) throw visitsError;
-
-      const visitRows = (visits ?? []) as Array<{
-        id: string;
-        cliente_id: string | null;
-        visit_date: string | null;
-        completed_at: string | null;
-        no_visit_reason: string | null;
-        no_visit_observation?: string | null;
-      }>;
+      const query = new URLSearchParams({
+        from: dates[0],
+        toExclusive: addDaysToDateKey(dates[dates.length - 1], 1),
+        vendorUserId: selectedActionVendor.id,
+      });
+      const visitResponse = await getNativeApi<{
+        data: Array<{
+          id: string;
+          cliente_id: string | null;
+          visit_date: string | null;
+          completed_at: string | null;
+          no_visit_reason: string | null;
+          no_visit_observation: string | null;
+        }>;
+      }>(`/api/dashboard/visits?${query.toString()}`);
+      const visitRows = visitResponse.data.filter((visit) => Boolean(visit.visit_date && dates.includes(visit.visit_date)));
       const clientIds = Array.from(new Set(visitRows.map((visit) => visit.cliente_id).filter((id): id is string => Boolean(id))));
-      const clientsById = new Map<string, { name: string; status: string }>();
-      if (clientIds.length > 0) {
-        const { data: clients, error: clientsError } = await supabase
-          .from("clientes")
-          .select("id, empresa, nome_fantasia, situacao")
-          .in("id", clientIds);
-        if (clientsError) throw clientsError;
-        (clients ?? []).forEach((client) => {
-          const row = client as { id: string; empresa?: string | null; nome_fantasia?: string | null; situacao?: string | null };
-          clientsById.set(row.id, {
-            name: row.empresa ?? row.nome_fantasia ?? "Sem empresa",
-            status: row.situacao ?? "-",
-          });
-        });
-      }
+      const clientRowsById = await fetchDashboardCompaniesByIds(clientIds);
+      const clientsById = new Map(Array.from(clientRowsById, ([id, client]) => [id, {
+        name: client.empresa ?? client.nome_fantasia ?? "Sem empresa",
+        status: client.situacao ?? "-",
+      }]));
 
       const completions = localActionCompletions.filter(
         (completion) =>
@@ -673,47 +655,47 @@ export default function Dashboard() {
     if (!isVendor || !session?.user.id) {
       setLocalActionRouteDates([]);
       setLocalActionRouteCompanies({});
+      setLocalActionRouteError(null);
       return;
     }
     const actions = localActions;
     if (actions.length === 0) {
       setLocalActionRouteDates([]);
       setLocalActionRouteCompanies({});
+      setLocalActionRouteError(null);
       return;
     }
     let active = true;
+    setLocalActionRouteError(null);
     const from = actions.reduce((current, action) => (action.startDate < current ? action.startDate : current), actions[0].startDate);
     const to = actions.reduce((current, action) => (action.endDate > current ? action.endDate : current), actions[0].endDate);
-    void supabase
-      .from("visits")
-      .select("visit_date, cliente_id")
-      .eq("assigned_to_user_id", session.user.id)
-      .gte("visit_date", from)
-      .lte("visit_date", to)
-      .then(({ data, error: routeError }) => {
-        if (!active || routeError) return;
-        const routeRows = (data ?? []) as Array<{ visit_date?: string | null; cliente_id?: string | null }>;
+    void (async () => {
+      try {
+        const query = new URLSearchParams({ from, toExclusive: addDaysToDateKey(to, 1) });
+        const result = await getNativeApi<{ data: Array<{ visit_date: string | null; cliente_id: string | null }> }>(
+          `/api/dashboard/visits?${query.toString()}`,
+        );
+        if (!active) return;
+        const routeRows = result.data;
         setLocalActionRouteDates(Array.from(new Set(routeRows.map((row) => row.visit_date).filter((date): date is string => Boolean(date)))));
         const clientIds = Array.from(new Set(routeRows.map((row) => row.cliente_id).filter((id): id is string => Boolean(id))));
-        if (clientIds.length === 0) return;
-        void supabase.from("clientes").select("id, empresa, nome_fantasia").in("id", clientIds).then(({ data: clients }) => {
-          if (!active) return;
-          const namesById = new Map((clients ?? []).map((client) => {
-            const row = client as { id: string; empresa?: string | null; nome_fantasia?: string | null };
-            return [row.id, row.empresa ?? row.nome_fantasia ?? "-"] as const;
-          }));
-          const companiesByDate = new Map<string, string[]>();
-          routeRows.forEach((row) => {
-            if (!row.visit_date || !row.cliente_id) return;
-            const name = namesById.get(row.cliente_id);
-            if (!name) return;
-            const names = companiesByDate.get(row.visit_date) ?? [];
-            if (!names.includes(name)) names.push(name);
-            companiesByDate.set(row.visit_date, names);
-          });
-          setLocalActionRouteCompanies(Object.fromEntries(Array.from(companiesByDate.entries()).map(([date, names]) => [date, names.join(", ")])));
+        const clientsById = await fetchDashboardCompaniesByIds(clientIds);
+        if (!active) return;
+        const companiesByDate = new Map<string, string[]>();
+        routeRows.forEach((row) => {
+          if (!row.visit_date || !row.cliente_id) return;
+          const client = clientsById.get(row.cliente_id);
+          const name = client?.empresa ?? client?.nome_fantasia ?? null;
+          if (!name) return;
+          const names = companiesByDate.get(row.visit_date) ?? [];
+          if (!names.includes(name)) names.push(name);
+          companiesByDate.set(row.visit_date, names);
         });
-      });
+        setLocalActionRouteCompanies(Object.fromEntries(Array.from(companiesByDate.entries()).map(([date, names]) => [date, names.join(", ")])));
+      } catch (error) {
+        if (active) setLocalActionRouteError(error instanceof Error ? error.message : String(error));
+      }
+    })();
     return () => {
       active = false;
     };
@@ -722,33 +704,29 @@ export default function Dashboard() {
   useEffect(() => {
     if (!canViewTeamStats) {
       setLocalActionTeamAssignments([]);
+      setLocalActionRouteError(null);
       return;
     }
     const actions = localActions;
     if (actions.length === 0) {
       setLocalActionTeamAssignments([]);
+      setLocalActionRouteError(null);
       return;
     }
     let active = true;
+    setLocalActionRouteError(null);
     const from = actions.reduce((current, action) => (action.startDate < current ? action.startDate : current), actions[0].startDate);
     const to = actions.reduce((current, action) => (action.endDate > current ? action.endDate : current), actions[0].endDate);
-    void supabase
-      .from("visits")
-      .select("visit_date, assigned_to_user_id, assigned_to_name, cliente_id")
-      .gte("visit_date", from)
-      .lte("visit_date", to)
-      .then(async ({ data, error: routeError }) => {
-        if (!active || routeError) return;
-        const routeRows = (data ?? []) as Array<{ visit_date?: string | null; assigned_to_user_id?: string | null; assigned_to_name?: string | null; cliente_id?: string | null }>;
+    void (async () => {
+      try {
+        const query = new URLSearchParams({ from, toExclusive: addDaysToDateKey(to, 1) });
+        const result = await getNativeApi<{
+          data: Array<{ visit_date: string | null; assigned_to_user_id: string | null; assigned_to_name: string | null; cliente_id: string | null }>;
+        }>(`/api/dashboard/visits?${query.toString()}`);
+        if (!active) return;
+        const routeRows = result.data;
         const clientIds = Array.from(new Set(routeRows.map((row) => row.cliente_id).filter((id): id is string => Boolean(id))));
-        const clientsById = new Map<string, string>();
-        if (clientIds.length > 0) {
-          const { data: clients } = await supabase.from("clientes").select("id, empresa, nome_fantasia").in("id", clientIds);
-          (clients ?? []).forEach((client) => {
-            const row = client as { id: string; empresa?: string | null; nome_fantasia?: string | null };
-            clientsById.set(row.id, row.empresa ?? row.nome_fantasia ?? "-");
-          });
-        }
+        const clientsById = await fetchDashboardCompaniesByIds(clientIds);
         if (!active) return;
         const grouped = new Map<string, LocalActionRouteAssignment>();
         routeRows.forEach((row) => {
@@ -763,7 +741,8 @@ export default function Dashboard() {
               );
           const vendorUserId = row.assigned_to_user_id ?? matchedVendor?.user_id;
           if (!vendorUserId) return;
-          const companyName = row.cliente_id ? clientsById.get(row.cliente_id) ?? "-" : "-";
+          const client = row.cliente_id ? clientsById.get(row.cliente_id) : null;
+          const companyName = client ? client.empresa ?? client.nome_fantasia ?? "-" : "-";
           const key = `${row.visit_date}|${vendorUserId}`;
           const current = grouped.get(key);
           grouped.set(key, {
@@ -776,7 +755,10 @@ export default function Dashboard() {
           });
         });
         setLocalActionTeamAssignments(Array.from(grouped.values()));
-      });
+      } catch (error) {
+        if (active) setLocalActionRouteError(error instanceof Error ? error.message : String(error));
+      }
+    })();
     return () => {
       active = false;
     };
@@ -786,31 +768,34 @@ export default function Dashboard() {
     if (!canSelectSupervisor) return;
     let active = true;
     const loadSupervisores = async () => {
-      const { data, error: supaError } = await supabaseDash
-        .from("v_dash_profiles_active")
-        .select("id, user_id, display_name")
-        .eq("role", "SUPERVISOR")
-        .order("display_name", { ascending: true });
-
-      if (!active) return;
-
-      if (supaError) {
-        setSupervisores([]);
-        return;
+      try {
+        const profileRows = await dashboardLoader.profiles({
+          userId: session?.user.id ?? "",
+          role: role ?? "",
+        });
+        const list = profileRows
+          .filter((item) => item.role === "SUPERVISOR")
+          .map((item) => {
+            if (!item.id || !item.user_id) throw new Error("Perfil de supervisor retornado sem identificadores.");
+            return { id: item.id, user_id: item.user_id, display_name: item.display_name };
+          })
+          .sort((left, right) => (left.display_name ?? "").localeCompare(right.display_name ?? "", "pt-BR"));
+        if (!active) return;
+        setSupervisorLookupError(null);
+        setSupervisores(list);
+        setSelectedSupervisorId((prev) => {
+          if (prev && prev !== "") return prev;
+          if (role === "SUPERVISOR" && profile?.id) return profile.id;
+          return "all";
+        });
+        setSupervisorVisitFilterUserId((prev) => {
+          if (prev && prev !== "all" && list.some((item) => item.user_id === prev)) return prev;
+          if (role === "SUPERVISOR" && session?.user.id) return session.user.id;
+          return "all";
+        });
+      } catch (loadError) {
+        if (active) setSupervisorLookupError(loadError instanceof Error ? loadError.message : String(loadError));
       }
-
-      const list = data ?? [];
-      setSupervisores(list);
-      setSelectedSupervisorId((prev) => {
-        if (prev && prev !== "") return prev;
-        if (role === "SUPERVISOR" && profile?.id) return profile.id;
-        return "all";
-      });
-      setSupervisorVisitFilterUserId((prev) => {
-        if (prev && prev !== "all" && list.some((item) => item.user_id === prev)) return prev;
-        if (role === "SUPERVISOR" && session?.user.id) return session.user.id;
-        return "all";
-      });
     };
 
     loadSupervisores();
@@ -824,37 +809,34 @@ export default function Dashboard() {
     let active = true;
 
     const loadVendedores = async () => {
-      let query = supabaseDash
-        .from("v_dash_profiles_active")
-        .select("user_id, display_name")
-        .eq("role", "VENDEDOR")
-        .order("display_name", { ascending: true });
-
-      if (activeSupervisorId) {
-        query = query.eq("supervisor_id", activeSupervisorId);
+      try {
+        const profileRows = await dashboardLoader.profiles({
+          userId: session?.user.id ?? "",
+          role: role ?? "",
+        });
+        const list = profileRows
+          .filter((item) => item.role === "VENDEDOR" && (!activeSupervisorId || item.supervisor_id === activeSupervisorId))
+          .map((item) => {
+            if (!item.user_id) throw new Error("Perfil de vendedor retornado sem identificador de usuario.");
+            return { user_id: item.user_id, display_name: item.display_name };
+          })
+          .sort((left, right) => (left.display_name ?? "").localeCompare(right.display_name ?? "", "pt-BR"));
+        if (!active) return;
+        setVendorLookupError(null);
+        setVendedores(list);
+        setSelectedVendorId((prev) =>
+          prev !== "all" && list.some((item) => item.user_id === prev) ? prev : "all",
+        );
+      } catch (loadError) {
+        if (active) setVendorLookupError(loadError instanceof Error ? loadError.message : String(loadError));
       }
-
-      const { data, error: vendorsError } = await query;
-      if (!active) return;
-
-      if (vendorsError) {
-        setVendedores([]);
-        setSelectedVendorId("all");
-        return;
-      }
-
-      const list = data ?? [];
-      setVendedores(list);
-      setSelectedVendorId((prev) =>
-        prev !== "all" && list.some((item) => item.user_id === prev) ? prev : "all",
-      );
     };
 
     loadVendedores();
     return () => {
       active = false;
     };
-  }, [activeSupervisorId, canSelectSupervisor]);
+  }, [activeSupervisorId, canSelectSupervisor, role, session?.user.id]);
 
   useEffect(() => {
     if (!session?.user.id || !role) return;
@@ -909,125 +891,16 @@ export default function Dashboard() {
           throw new Error("Periodo invalido.");
         }
 
-        const now = new Date();
-        const today = new Date(now);
-        today.setHours(0, 0, 0, 0);
-        const weekStart = startOfWeek(now);
-        const weekEnd = new Date(weekStart);
-        weekEnd.setDate(weekStart.getDate() + 6);
-        weekEnd.setHours(0, 0, 0, 0);
-        const monthStart = startOfMonth(now);
-        const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0);
-        monthEnd.setHours(0, 0, 0, 0);
-
-        const startKey = globalFrom;
-        const endKey = globalTo;
-        const todayKey = toLocalDateInput(today);
-        const weekStartKeyLocal = toLocalDateInput(weekStart);
-        const weekEndKeyLocal = toLocalDateInput(weekEnd);
-        const monthStartKeyLocal = toLocalDateInput(monthStart);
-        const monthEndKeyLocal = toLocalDateInput(monthEnd);
-
-        let baseQuery = supabaseDash
-          .from("v_dash_visits_active")
-          .select("visit_date, assigned_to_user_id, assigned_to_name, completed_at, no_visit_reason")
-          .gte("visit_date", startKey)
-          .lte("visit_date", endKey);
-        baseQuery = applyVendorVisitTypeScope(baseQuery);
-
-        if (isVendor) {
-          if (session?.user.id && profile?.display_name) {
-            baseQuery = baseQuery.or(
-              `assigned_to_user_id.eq.${session.user.id},assigned_to_name.eq.${profile.display_name}`,
-            );
-          } else if (session?.user.id) {
-            baseQuery = baseQuery.eq("assigned_to_user_id", session.user.id);
-          } else if (profile?.display_name) {
-            baseQuery = baseQuery.eq("assigned_to_name", profile.display_name);
-          }
-        } else if (activeVendorId || activeVendorName) {
-          if (activeVendorId && activeVendorName) {
-            baseQuery = baseQuery.or(
-              `assigned_to_user_id.eq.${activeVendorId},assigned_to_name.eq.${activeVendorName}`,
-            );
-          } else if (activeVendorId) {
-            baseQuery = baseQuery.eq("assigned_to_user_id", activeVendorId);
-          } else if (activeVendorName) {
-            baseQuery = baseQuery.eq("assigned_to_name", activeVendorName);
-          }
-        } else if (activeSupervisorId) {
-          const vendorsQuery = supabaseDash
-            .from("v_dash_profiles_active")
-            .select("user_id, display_name")
-            .eq("role", "VENDEDOR")
-            .eq("supervisor_id", activeSupervisorId);
-          const { data: vendors, error: vendorsError } = await vendorsQuery;
-          if (vendorsError) throw new Error(vendorsError.message);
-
-          const vendorIds = (vendors ?? [])
-            .map((vendor) => vendor.user_id)
-            .filter((value): value is string => Boolean(value));
-          const vendorNames = (vendors ?? [])
-            .map((vendor) => vendor.display_name)
-            .filter((value): value is string => Boolean(value));
-
-          if (vendorIds.length === 0 && vendorNames.length === 0) {
-            if (active) {
-              setScheduledCounts({
-                today: { scheduled: 0, completed: 0 },
-                week: { scheduled: 0, completed: 0 },
-                month: { scheduled: 0, completed: 0 },
-              });
-            }
-            return;
-          }
-
-          if (vendorIds.length && vendorNames.length) {
-            baseQuery = baseQuery.or(
-              `assigned_to_user_id.in.(${formatOrValues(vendorIds)}),assigned_to_name.in.(${formatOrValues(vendorNames)})`,
-            );
-          } else if (vendorIds.length) {
-            baseQuery = baseQuery.in("assigned_to_user_id", vendorIds);
-          } else {
-            baseQuery = baseQuery.in("assigned_to_name", vendorNames);
-          }
-        }
-
-        const { data: visitsData, error: visitsError } = await baseQuery;
+        const query = new URLSearchParams({ from: globalFrom, to: globalTo });
+        if (!isVendor && activeSupervisorId) query.set("supervisorProfileId", activeSupervisorId);
+        if (!isVendor && activeVendorId) query.set("vendorUserId", activeVendorId);
+        const counts = await getNativeApi<{
+          today: ScheduledProgress;
+          week: ScheduledProgress;
+          month: ScheduledProgress;
+        }>(`/api/dashboard/scheduled-counts?${query.toString()}`);
         if (!active) return;
-        if (visitsError) throw new Error(visitsError.message);
-
-        let todayCount = 0;
-        let weekCount = 0;
-        let monthCount = 0;
-        let todayCompleted = 0;
-        let weekCompleted = 0;
-        let monthCompleted = 0;
-
-        (visitsData ?? []).forEach((visit) => {
-          const key = (visit.visit_date ?? "").slice(0, 10);
-          if (!key) return;
-          const isCompleted = Boolean(visit.completed_at) && !visit.no_visit_reason;
-          if (key === todayKey) {
-            todayCount += 1;
-            if (isCompleted) todayCompleted += 1;
-          }
-          if (key >= weekStartKeyLocal && key <= weekEndKeyLocal) {
-            weekCount += 1;
-            if (isCompleted) weekCompleted += 1;
-          }
-          if (key >= monthStartKeyLocal && key <= monthEndKeyLocal) {
-            monthCount += 1;
-            if (isCompleted) monthCompleted += 1;
-          }
-        });
-
-        if (!active) return;
-        setScheduledCounts({
-          today: { scheduled: todayCount, completed: todayCompleted },
-          week: { scheduled: weekCount, completed: weekCompleted },
-          month: { scheduled: monthCount, completed: monthCompleted },
-        });
+        setScheduledCounts(counts);
       } catch (err) {
         if (!active) return;
         setScheduledCountsError(err instanceof Error ? err.message : "Erro ao carregar visitas marcadas.");
@@ -1044,144 +917,6 @@ export default function Dashboard() {
       active = false;
     };
   }, [activeSupervisorId, activeVendorId, activeVendorName, globalFrom, globalTo, isVendor, profile?.display_name, session?.user.id]);
-
-  useEffect(() => {
-    let active = true;
-
-    const loadNeighborhoodLives = async () => {
-      if (!globalFrom || !globalTo || globalFrom > globalTo) {
-        setTopNeighborhoodsByVidas([]);
-        return;
-      }
-
-      try {
-        let visitsQuery = supabaseDash
-          .from("v_dash_visits_active")
-          .select(
-            "assigned_to_user_id, assigned_to_name, completed_vidas, completed_at, no_visit_reason, visit_date, cliente_id",
-          )
-          .gte("visit_date", globalFrom)
-          .lte("visit_date", globalTo)
-          .not("completed_at", "is", null)
-          .is("no_visit_reason", null);
-        visitsQuery = applyVendorVisitTypeScope(visitsQuery);
-
-        if (isVendor) {
-          if (session?.user.id && profile?.display_name) {
-            visitsQuery = visitsQuery.or(
-              `assigned_to_user_id.eq.${session.user.id},assigned_to_name.eq.${profile.display_name}`,
-            );
-          } else if (session?.user.id) {
-            visitsQuery = visitsQuery.eq("assigned_to_user_id", session.user.id);
-          } else if (profile?.display_name) {
-            visitsQuery = visitsQuery.eq("assigned_to_name", profile.display_name);
-          }
-        } else if (activeVendorId || activeVendorName) {
-          if (activeVendorId && activeVendorName) {
-            visitsQuery = visitsQuery.or(
-              `assigned_to_user_id.eq.${activeVendorId},assigned_to_name.eq.${activeVendorName}`,
-            );
-          } else if (activeVendorId) {
-            visitsQuery = visitsQuery.eq("assigned_to_user_id", activeVendorId);
-          } else if (activeVendorName) {
-            visitsQuery = visitsQuery.eq("assigned_to_name", activeVendorName);
-          }
-        } else if (activeSupervisorId) {
-          const vendorsQuery = supabaseDash
-            .from("v_dash_profiles_active")
-            .select("user_id, display_name")
-            .eq("role", "VENDEDOR")
-            .eq("supervisor_id", activeSupervisorId);
-          const { data: vendors, error: vendorsError } = await vendorsQuery;
-          if (vendorsError) throw new Error(vendorsError.message);
-
-          const vendorIds = (vendors ?? [])
-            .map((vendor) => vendor.user_id)
-            .filter((value): value is string => Boolean(value));
-          const vendorNames = (vendors ?? [])
-            .map((vendor) => vendor.display_name)
-            .filter((value): value is string => Boolean(value));
-
-          if (vendorIds.length === 0 && vendorNames.length === 0) {
-            if (active) setTopNeighborhoodsByVidas([]);
-            return;
-          }
-
-          if (vendorIds.length && vendorNames.length) {
-            visitsQuery = visitsQuery.or(
-              `assigned_to_user_id.in.(${formatOrValues(vendorIds)}),assigned_to_name.in.(${formatOrValues(vendorNames)})`,
-            );
-          } else if (vendorIds.length) {
-            visitsQuery = visitsQuery.in("assigned_to_user_id", vendorIds);
-          } else {
-            visitsQuery = visitsQuery.in("assigned_to_name", vendorNames);
-          }
-        }
-
-        const { data: visitsData, error: visitsError } = await visitsQuery;
-        if (visitsError) throw new Error(visitsError.message);
-        if (!active) return;
-
-        const clienteIds = Array.from(
-          new Set(
-            ((visitsData ?? []) as Array<{ cliente_id: string | null }>)
-              .map((item) => item.cliente_id)
-              .filter((value): value is string => Boolean(value)),
-          ),
-        );
-        const clientesById = new Map<string, { bairro: string | null }>();
-        for (let index = 0; index < clienteIds.length; index += 500) {
-          const chunk = clienteIds.slice(index, index + 500);
-          if (chunk.length === 0) continue;
-          const { data: clientesData, error: clientesError } = await supabaseDash
-            .from("v_dash_clientes_active")
-            .select("id, bairro")
-            .in("id", chunk);
-          if (clientesError) throw new Error(clientesError.message);
-          (clientesData ?? []).forEach((row) => {
-            const item = row as { id: string; bairro: string | null };
-            clientesById.set(item.id, { bairro: item.bairro });
-          });
-        }
-
-        type NeighborhoodVisitRow = {
-          completed_vidas: number | null;
-          cliente_id: string | null;
-        };
-
-        const byNeighborhood = new Map<string, number>();
-        ((visitsData ?? []) as NeighborhoodVisitRow[]).forEach((item) => {
-          const neighborhood = clientesById.get(item.cliente_id ?? "")?.bairro?.trim() ?? "";
-          if (!neighborhood) return;
-          const vidas = Number(item.completed_vidas ?? 0);
-          if (!Number.isFinite(vidas)) return;
-          byNeighborhood.set(neighborhood, (byNeighborhood.get(neighborhood) ?? 0) + vidas);
-        });
-
-        const topRows = Array.from(byNeighborhood.entries())
-          .map(([bairro, vidas]) => ({ bairro, vidas }))
-          .sort((a, b) => b.vidas - a.vidas)
-          .slice(0, 6);
-        setTopNeighborhoodsByVidas(topRows);
-      } catch (err) {
-        if (active) setTopNeighborhoodsByVidas([]);
-      }
-    };
-
-    void loadNeighborhoodLives();
-    return () => {
-      active = false;
-    };
-  }, [
-    activeSupervisorId,
-    activeVendorId,
-    activeVendorName,
-    globalFrom,
-    globalTo,
-    isVendor,
-    profile?.display_name,
-    session?.user.id,
-  ]);
 
   useEffect(() => {
     let active = true;
@@ -1206,29 +941,14 @@ export default function Dashboard() {
         }
 
         const todayRouteKey = toLocalDateInput(new Date());
-        let nextRouteQuery = supabaseDash
-          .from("v_dash_visits_active")
-          .select(
-            "visit_date, perfil_visita, completed_at, assigned_to_user_id, assigned_to_name, cliente_id",
-          )
-          .gt("visit_date", todayRouteKey)
-          .is("completed_at", null)
-          .order("visit_date", { ascending: true })
-          .limit(120);
-        nextRouteQuery = applyVendorVisitTypeScope(nextRouteQuery);
-
-        if (session.user.id && profile?.display_name) {
-          nextRouteQuery = nextRouteQuery.or(
-            `assigned_to_user_id.eq.${session.user.id},assigned_to_name.eq.${profile.display_name}`,
-          );
-        } else if (session.user.id) {
-          nextRouteQuery = nextRouteQuery.eq("assigned_to_user_id", session.user.id);
-        } else if (profile?.display_name) {
-          nextRouteQuery = nextRouteQuery.eq("assigned_to_name", profile.display_name);
-        }
-
-        const { data: nextRoutesData, error: nextRoutesError } = await nextRouteQuery;
-        if (nextRoutesError) throw new Error(nextRoutesError.message);
+        const nextRoutesData = await fetchDashboardVisits({
+          from: addDaysToDateKey(todayRouteKey, 1),
+          vendorUserId: session.user.id,
+          visitType: "VENDEDOR",
+          pendingOnly: true,
+          limit: 120,
+          order: "asc",
+        });
         if (!active) return;
 
         type NextRouteRow = {
@@ -1236,7 +956,7 @@ export default function Dashboard() {
           perfil_visita: string | null;
           cliente_id: string | null;
         };
-        const futureRoutes = ((nextRoutesData ?? []) as NextRouteRow[]).filter(
+        const futureRoutes = (nextRoutesData as NextRouteRow[]).filter(
           (row): row is NextRouteRow & { visit_date: string } => Boolean(row.visit_date),
         );
 
@@ -1261,19 +981,10 @@ export default function Dashboard() {
           return;
         }
 
-        const { data: releasedDatesData, error: releasedDatesError } = await supabase
-          .from("vendor_next_route_releases")
-          .select("release_date")
-          .eq("vendor_user_id", session.user.id)
-          .in("release_date", candidateDates);
-        if (releasedDatesError) throw new Error(releasedDatesError.message);
+        const releasedDatesData = await fetchVendorRouteReleases(candidateDates);
         if (!active) return;
 
-        const releasedDateSet = new Set(
-          ((releasedDatesData ?? []) as Array<{ release_date: string | null }>)
-            .map((item) => item.release_date)
-            .filter((value): value is string => Boolean(value)),
-        );
+        const releasedDateSet = new Set(releasedDatesData.map((item) => item.release_date));
 
         const releasedRoute = futureRoutes.find((route) => releasedDateSet.has(route.visit_date));
         if (!releasedRoute) {
@@ -1293,20 +1004,7 @@ export default function Dashboard() {
               .filter((value): value is string => Boolean(value)),
           ),
         );
-        const clientesById = new Map<string, { empresa: string | null; nome_fantasia: string | null }>();
-        for (let index = 0; index < routeClienteIds.length; index += 500) {
-          const chunk = routeClienteIds.slice(index, index + 500);
-          if (chunk.length === 0) continue;
-          const { data: clientesData, error: clientesError } = await supabaseDash
-            .from("v_dash_clientes_active")
-            .select("id, empresa, nome_fantasia")
-            .in("id", chunk);
-          if (clientesError) throw new Error(clientesError.message);
-          (clientesData ?? []).forEach((row) => {
-            const item = row as { id: string; empresa: string | null; nome_fantasia: string | null };
-            clientesById.set(item.id, { empresa: item.empresa, nome_fantasia: item.nome_fantasia });
-          });
-        }
+        const clientesById = await fetchDashboardCompaniesByIds(routeClienteIds);
         const routeItems = releasedDateRoutes.map((route) => {
           const cliente = route.cliente_id ? clientesById.get(route.cliente_id) ?? null : null;
           return {
@@ -1361,56 +1059,12 @@ export default function Dashboard() {
         return;
       }
 
-      let visitsQuery = supabaseDash
-        .from("v_dash_visits_active")
-        .select("id, cliente_id, assigned_to_user_id, assigned_to_name, completed_at, completed_vidas, no_visit_reason, visit_date")
-        .gte("visit_date", globalFrom)
-        .lte("visit_date", globalTo);
-      visitsQuery = applyVendorVisitTypeScope(visitsQuery);
-      let aceiteQuery = supabaseDash
-        .from("v_dash_aceite_digital_active")
-        .select("entry_date, vidas")
-        .gte("entry_date", globalFrom)
-        .lte("entry_date", globalTo);
-
-      if (session?.user.id && profile?.display_name) {
-        visitsQuery = visitsQuery.or(
-          `assigned_to_user_id.eq.${session.user.id},assigned_to_name.eq.${profile.display_name}`,
-        );
-        aceiteQuery = aceiteQuery.or(
-          `vendor_user_id.eq.${session.user.id},vendor_name.eq.${profile.display_name}`,
-        );
-      } else if (session?.user.id) {
-        visitsQuery = visitsQuery.eq("assigned_to_user_id", session.user.id);
-        aceiteQuery = aceiteQuery.eq("vendor_user_id", session.user.id);
-      } else if (profile?.display_name) {
-        visitsQuery = visitsQuery.eq("assigned_to_name", profile.display_name);
-        aceiteQuery = aceiteQuery.eq("vendor_name", profile.display_name);
-      }
-
-      const [
-        { data: visitsData, error: visitsError },
-        { data: aceiteData, error: aceiteError },
-      ] = await Promise.all([visitsQuery, aceiteQuery]);
-
-      if (visitsError) {
-        setVisitStatsError(visitsError.message);
-        setVisitStats(null);
-        setVendorVisitsRaw([]);
-        setVisitDailyVidas([]);
-        setVendorAceites([]);
-        setVendorAceitePeriodVidas(0);
-        return;
-      }
-      if (aceiteError) {
-        setVisitStatsError(aceiteError.message);
-        setVisitStats(null);
-        setVendorVisitsRaw([]);
-        setVisitDailyVidas([]);
-        setVendorAceites([]);
-        setVendorAceitePeriodVidas(0);
-        return;
-      }
+      const dashboardScope = { userId: session?.user.id ?? "", role: role ?? "" };
+      const [allVisits, aceiteData] = await Promise.all([
+        dashboardLoader.visits(dashboardScope, globalFrom, addDaysToDateKey(globalTo, 1)),
+        dashboardLoader.aceites(dashboardScope, globalFrom, addDaysToDateKey(globalTo, 1)),
+      ]);
+      const visitsData = allVisits.filter((visit) => visit.visit_type === "VENDEDOR" || visit.visit_type === null || visit.visit_type === undefined);
 
       const totalAceite = (aceiteData ?? []).reduce((sum, item) => {
         const value = Number(item.vidas ?? 0);
@@ -1418,16 +1072,16 @@ export default function Dashboard() {
       }, 0);
       setVendorAceitePeriodVidas(totalAceite);
       setVendorVisitsRaw(
-        (visitsData ?? []) as Array<{
+      visitsData as Array<{
           visit_date: string | null;
           completed_at: string | null;
           completed_vidas: number | null;
           no_visit_reason: string | null;
         }>,
       );
-      setVendorAceites((aceiteData ?? []) as Array<{ entry_date: string | null; vidas: number | null }>);
-      setVisitDailyVidas(buildDailyVidasSeries(visitsData ?? []));
-      const visits = (visitsData ?? []) as Array<{
+      setVendorAceites(aceiteData);
+      setVisitDailyVidas(buildDailyVidasSeries(visitsData));
+      const visits = visitsData as Array<{
         id: string;
         cliente_id: string | null;
         assigned_to_user_id: string | null;
@@ -1441,17 +1095,7 @@ export default function Dashboard() {
       const pendingClienteIds = Array.from(
         new Set(pendingVisits.map((item) => item.cliente_id).filter((value): value is string => Boolean(value))),
       );
-      const pendingClientesById = new Map<string, { empresa: string | null; nome_fantasia: string | null }>();
-      if (pendingClienteIds.length > 0) {
-        const { data: clientesData } = await supabaseDash
-          .from("v_dash_clientes_active")
-          .select("id, empresa, nome_fantasia")
-          .in("id", pendingClienteIds);
-        (clientesData ?? []).forEach((row) => {
-          const item = row as { id: string; empresa: string | null; nome_fantasia: string | null };
-          pendingClientesById.set(item.id, { empresa: item.empresa, nome_fantasia: item.nome_fantasia });
-        });
-      }
+      const pendingClientesById = await fetchDashboardCompaniesByIds(pendingClienteIds);
       setVisitStats(
         computeVisitStats(
           visits.map((item) => ({
@@ -1479,8 +1123,15 @@ export default function Dashboard() {
       );
     };
 
-    loadVendorStats();
-  }, [globalFrom, globalTo, isVendor, profile?.display_name, session?.user.id]);
+    void loadVendorStats().catch((error: unknown) => {
+      setVisitStatsError(error instanceof Error ? error.message : String(error));
+      setVisitStats(null);
+      setVendorVisitsRaw([]);
+      setVisitDailyVidas([]);
+      setVendorAceites([]);
+      setVendorAceitePeriodVidas(0);
+    });
+  }, [globalFrom, globalTo, isVendor, profile?.display_name, role, session?.user.id]);
 
   useEffect(() => {
     if (!canViewTeamStats) return;
@@ -1499,22 +1150,16 @@ export default function Dashboard() {
         return;
       }
 
-      const vendorsQuery = supabaseDash
-        .from("v_dash_profiles_active")
-        .select("user_id, display_name")
-        .eq("role", "VENDEDOR");
-
-      const { data: vendors, error: vendorsError } = activeSupervisorId
-        ? await vendorsQuery.eq("supervisor_id", activeSupervisorId)
-        : await vendorsQuery;
-
-      if (vendorsError) {
-        setTeamStatsError(vendorsError.message);
+      let vendors: Array<{ user_id: string; display_name: string | null }>;
+      try {
+        vendors = await loadDashboardVendors(activeSupervisorId);
+      } catch (loadError) {
+        setTeamStatsError(loadError instanceof Error ? loadError.message : String(loadError));
         setTeamStats(null);
         return;
       }
 
-      const scopedVendors = (vendors ?? []).filter((vendor) => {
+      const scopedVendors = vendors.filter((vendor) => {
         if (!activeVendorId && !activeVendorName) return true;
         const byId = activeVendorId ? vendor.user_id === activeVendorId : false;
         const byName =
@@ -1534,40 +1179,32 @@ export default function Dashboard() {
       setTeamVendorsCount(vendorIds.length);
       setTeamVendorNames(vendorNames);
 
-      let visitsQuery = supabaseDash
-        .from("v_dash_visits_active")
-        .select("id, cliente_id, assigned_to_user_id, assigned_to_name, completed_at, completed_vidas, no_visit_reason, visit_date")
-        .gte("visit_date", globalFrom)
-        .lte("visit_date", globalTo);
-      visitsQuery = applyVendorVisitTypeScope(visitsQuery);
-
-      if (activeSupervisorId || activeVendorId || activeVendorName) {
-        if (vendorIds.length === 0 && vendorNames.length === 0) {
-          setTeamStats(computeVisitStats([]));
-          setTeamDailyVidas([]);
-          return;
-        }
-
-        if (vendorIds.length && vendorNames.length) {
-          visitsQuery = visitsQuery.or(
-            `assigned_to_user_id.in.(${formatOrValues(vendorIds)}),assigned_to_name.in.(${formatOrValues(vendorNames)})`,
-          );
-        } else if (vendorIds.length) {
-          visitsQuery = visitsQuery.in("assigned_to_user_id", vendorIds);
-        } else {
-          visitsQuery = visitsQuery.in("assigned_to_name", vendorNames);
-        }
+      if ((activeSupervisorId || activeVendorId || activeVendorName) && vendorIds.length === 0 && vendorNames.length === 0) {
+        setTeamStats(computeVisitStats([]));
+        setTeamDailyVidas([]);
+        return;
       }
-
-      const { data: visitsData, error: visitsError } = await visitsQuery;
-      if (visitsError) {
-        setTeamStatsError(visitsError.message);
+      let allVisits;
+      try {
+        allVisits = await dashboardLoader.visits(
+          { userId: session?.user.id ?? "", role: role ?? "" },
+          globalFrom,
+          addDaysToDateKey(globalTo, 1),
+        );
+      } catch (visitsError) {
+        setTeamStatsError(visitsError instanceof Error ? visitsError.message : String(visitsError));
         setTeamStats(null);
         setTeamDailyVidas([]);
         return;
       }
+      const visitsData = allVisits.filter((visit) =>
+        (visit.visit_type === "VENDEDOR" || visit.visit_type === null || visit.visit_type === undefined) &&
+        (!activeSupervisorId && !activeVendorId && !activeVendorName ||
+          (visit.assigned_to_user_id !== null && vendorIds.includes(visit.assigned_to_user_id)) ||
+          (visit.assigned_to_name !== null && vendorNames.includes(visit.assigned_to_name))),
+      );
 
-      const visits = (visitsData ?? []) as Array<{
+      const visits = visitsData as Array<{
         id: string;
         cliente_id: string | null;
         assigned_to_user_id: string | null;
@@ -1581,20 +1218,7 @@ export default function Dashboard() {
       const pendingClienteIds = Array.from(
         new Set(pendingVisits.map((item) => item.cliente_id).filter((value): value is string => Boolean(value))),
       );
-      const pendingClientesById = new Map<string, { empresa: string | null; nome_fantasia: string | null }>();
-      for (let index = 0; index < pendingClienteIds.length; index += 500) {
-        const chunk = pendingClienteIds.slice(index, index + 500);
-        if (chunk.length === 0) continue;
-        const { data: clientesData, error: clientesError } = await supabaseDash
-          .from("v_dash_clientes_active")
-          .select("id, empresa, nome_fantasia")
-          .in("id", chunk);
-        if (clientesError) throw new Error(clientesError.message);
-        (clientesData ?? []).forEach((row) => {
-          const item = row as { id: string; empresa: string | null; nome_fantasia: string | null };
-          pendingClientesById.set(item.id, { empresa: item.empresa, nome_fantasia: item.nome_fantasia });
-        });
-      }
+      const pendingClientesById = await fetchDashboardCompaniesByIds(pendingClienteIds);
 
       setTeamDailyVidas(buildDailyVidasSeries(visits));
       setTeamStats(
@@ -1622,7 +1246,7 @@ export default function Dashboard() {
     };
 
     loadTeamStats();
-  }, [activeSupervisorId, activeVendorId, activeVendorName, canViewTeamStats, globalFrom, globalTo]);
+  }, [activeSupervisorId, activeVendorId, activeVendorName, canViewTeamStats, globalFrom, globalTo, role, session?.user.id]);
 
   useEffect(() => {
     if (!canViewTeamStats) return;
@@ -1642,20 +1266,8 @@ export default function Dashboard() {
       setVendorVidasLoading(true);
       setVendorVidasError(null);
       try {
-        const vendorsQuery = supabaseDash
-          .from("v_dash_profiles_active")
-          .select("user_id, display_name")
-          .eq("role", "VENDEDOR");
-
-        const { data: vendors, error: vendorsError } = activeSupervisorId
-          ? await vendorsQuery.eq("supervisor_id", activeSupervisorId)
-          : await vendorsQuery;
-
-        if (vendorsError) {
-          throw new Error(vendorsError.message);
-        }
-
-        const scopedVendors = (vendors ?? []).filter((vendor) => {
+        const vendors = await loadDashboardVendors(activeSupervisorId);
+        const scopedVendors = vendors.filter((vendor) => {
           if (!activeVendorId && !activeVendorName) return true;
           const byId = activeVendorId ? vendor.user_id === activeVendorId : false;
           const byName =
@@ -1678,40 +1290,32 @@ export default function Dashboard() {
             .map((vendor) => [vendor.user_id as string, vendor.display_name ?? vendor.user_id]),
         );
 
-        let visitsQuery = supabaseDash
-          .from("v_dash_visits_active")
-          .select("assigned_to_user_id, assigned_to_name, completed_vidas, completed_at, no_visit_reason, visit_date")
-          .gte("visit_date", vendorVidasFrom)
-          .lte("visit_date", vendorVidasTo)
-          .not("completed_at", "is", null)
-          .is("no_visit_reason", null);
-        visitsQuery = applyVendorVisitTypeScope(visitsQuery);
-
-        if (activeSupervisorId || activeVendorId || activeVendorName) {
-          if (vendorIds.length === 0 && vendorNames.length === 0) {
-            setVendorVidasSeries([]);
-            setVendorVidasSummary({ total: 0, totalVisitas: 0, totalAceite: 0, totalVendors: 0, hiddenCount: 0 });
-            setVendorVidasLoading(false);
-            return;
-          }
-
-          if (vendorIds.length && vendorNames.length) {
-            visitsQuery = visitsQuery.or(
-              `assigned_to_user_id.in.(${formatOrValues(vendorIds)}),assigned_to_name.in.(${formatOrValues(vendorNames)})`,
-            );
-          } else if (vendorIds.length) {
-            visitsQuery = visitsQuery.in("assigned_to_user_id", vendorIds);
-          } else {
-            visitsQuery = visitsQuery.in("assigned_to_name", vendorNames);
-          }
+        if ((activeSupervisorId || activeVendorId || activeVendorName) && vendorIds.length === 0 && vendorNames.length === 0) {
+          setVendorVidasSeries([]);
+          setVendorVidasSummary({ total: 0, totalVisitas: 0, totalAceite: 0, totalVendors: 0, hiddenCount: 0 });
+          return;
         }
-
-        const { data: visitsData, error: visitsError } = await visitsQuery;
-        if (visitsError) throw new Error(visitsError.message);
+        const scope = { userId: session?.user.id ?? "", role: role ?? "" };
+        const [allVisits, allAcceptances] = await Promise.all([
+          dashboardLoader.visits(scope, vendorVidasFrom, addDaysToDateKey(vendorVidasTo, 1)),
+          dashboardLoader.aceites(scope, vendorVidasFrom, addDaysToDateKey(vendorVidasTo, 1)),
+        ]);
+        const matchesVendorScope = (userId: string | null, name: string | null) =>
+          !activeSupervisorId && !activeVendorId && !activeVendorName ||
+          Boolean(userId && vendorIds.includes(userId)) ||
+          Boolean(name && vendorNames.includes(name));
+        const visitsData = allVisits.filter((visit) =>
+          (visit.visit_type === "VENDEDOR" || visit.visit_type === null || visit.visit_type === undefined) &&
+          visit.completed_at !== null && visit.no_visit_reason === null &&
+          matchesVendorScope(visit.assigned_to_user_id, visit.assigned_to_name),
+        );
+        const aceiteData = allAcceptances.filter((acceptance) =>
+          matchesVendorScope(acceptance.vendor_user_id, acceptance.vendor_name ?? null),
+        );
 
         const visitasTotals = new Map<string, number>();
         const aceiteTotals = new Map<string, number>();
-        (visitsData ?? []).forEach((item) => {
+        visitsData.forEach((item) => {
           const value = Number(item.completed_vidas ?? 0);
           if (!Number.isFinite(value) || value <= 0) return;
           const label =
@@ -1721,35 +1325,7 @@ export default function Dashboard() {
           visitasTotals.set(label, (visitasTotals.get(label) ?? 0) + value);
         });
 
-        let aceiteQuery = supabaseDash
-          .from("v_dash_aceite_digital_active")
-          .select("vendor_user_id, vendor_name, vidas, entry_date")
-          .gte("entry_date", vendorVidasFrom)
-          .lte("entry_date", vendorVidasTo);
-
-        if (activeSupervisorId || activeVendorId || activeVendorName) {
-          if (vendorIds.length === 0 && vendorNames.length === 0) {
-            setVendorVidasSeries([]);
-            setVendorVidasSummary({ total: 0, totalVisitas: 0, totalAceite: 0, totalVendors: 0, hiddenCount: 0 });
-            setVendorVidasLoading(false);
-            return;
-          }
-
-          if (vendorIds.length && vendorNames.length) {
-            aceiteQuery = aceiteQuery.or(
-              `vendor_user_id.in.(${formatOrValues(vendorIds)}),vendor_name.in.(${formatOrValues(vendorNames)})`,
-            );
-          } else if (vendorIds.length) {
-            aceiteQuery = aceiteQuery.in("vendor_user_id", vendorIds);
-          } else {
-            aceiteQuery = aceiteQuery.in("vendor_name", vendorNames);
-          }
-        }
-
-        const { data: aceiteData, error: aceiteError } = await aceiteQuery;
-        if (aceiteError) throw new Error(aceiteError.message);
-
-        (aceiteData ?? []).forEach((item) => {
+        aceiteData.forEach((item) => {
           const value = Number(item.vidas ?? 0);
           if (!Number.isFinite(value) || value < 0) return;
           const label =
@@ -1793,7 +1369,7 @@ export default function Dashboard() {
     };
 
     loadVendorVidas();
-  }, [activeSupervisorId, activeVendorId, activeVendorName, canViewTeamStats, vendorVidasFrom, vendorVidasTo]);
+  }, [activeSupervisorId, activeVendorId, activeVendorName, canViewTeamStats, role, session?.user.id, vendorVidasFrom, vendorVidasTo]);
 
   useEffect(() => {
     if (!canViewTeamStats) return;
@@ -1803,19 +1379,10 @@ export default function Dashboard() {
       setDigitalLoading(true);
       setDigitalError(null);
       try {
-        const vendorsQuery = supabaseDash
-          .from("v_dash_profiles_active")
-          .select("user_id, display_name")
-          .eq("role", "VENDEDOR");
-
-        const { data: vendors, error: vendorsError } = activeSupervisorId
-          ? await vendorsQuery.eq("supervisor_id", activeSupervisorId)
-          : await vendorsQuery;
+        const vendors = await loadDashboardVendors(activeSupervisorId);
 
         if (!active) return;
-        if (vendorsError) throw new Error(vendorsError.message);
-
-        const scopedVendors = (vendors ?? []).filter((vendor) => {
+        const scopedVendors = vendors.filter((vendor) => {
           if (!activeVendorId && !activeVendorName) return true;
           const byId = activeVendorId ? vendor.user_id === activeVendorId : false;
           const byName =
@@ -1857,39 +1424,29 @@ export default function Dashboard() {
           return;
         }
 
-        const buildScheduledVisitsQuery = () =>
-          applyVendorVisitTypeScope(
-            supabaseDash
-              .from("v_dash_visits_active")
-              .select("assigned_to_user_id, assigned_to_name")
-              .gte("visit_date", globalFrom)
-              .lte("visit_date", globalTo),
-          );
-
-        const applyScheduledVendorFilter = (query: ReturnType<typeof buildScheduledVisitsQuery>) => {
-          if (vendorIds.length && vendorNames.length) {
-            return query.or(
-              `assigned_to_user_id.in.(${formatOrValues(vendorIds)}),assigned_to_name.in.(${formatOrValues(vendorNames)})`,
-            );
-          }
-          if (vendorIds.length) return query.in("assigned_to_user_id", vendorIds);
-          if (vendorNames.length) return query.in("assigned_to_name", vendorNames);
-          return query;
-        };
-
-        const { data: scheduledRows, error: scheduledError } = await applyScheduledVendorFilter(
-          buildScheduledVisitsQuery(),
-        );
+        const scope = { userId: session?.user.id ?? "", role: role ?? "" };
+        const [allVisits, allAcceptances] = await Promise.all([
+          dashboardLoader.visits(scope, globalFrom, addDaysToDateKey(globalTo, 1)),
+          dashboardLoader.aceites(scope, globalFrom, addDaysToDateKey(globalTo, 1)),
+        ]);
         if (!active) return;
-        if (scheduledError) throw new Error(scheduledError.message);
+        const matchesVendorScope = (userId: string | null, name: string | null) =>
+          (!activeSupervisorId && !activeVendorId && !activeVendorName) ||
+          Boolean(userId && vendorIds.includes(userId)) ||
+          Boolean(name && vendorNames.includes(name));
+        const scheduledRows = allVisits.filter((visit) =>
+          visit.visit_date !== null && visit.visit_date >= globalFrom && visit.visit_date <= globalTo &&
+          (visit.visit_type === "VENDEDOR" || visit.visit_type === null || visit.visit_type === undefined) &&
+          matchesVendorScope(visit.assigned_to_user_id, visit.assigned_to_name),
+        );
 
         const scheduledVendorIds = new Set(
-          (scheduledRows ?? [])
+          scheduledRows
             .map((row) => row.assigned_to_user_id)
             .filter((value): value is string => Boolean(value)),
         );
         const scheduledVendorNames = new Set(
-          (scheduledRows ?? [])
+          scheduledRows
             .map((row) => row.assigned_to_name)
             .filter((value): value is string => Boolean(value))
             .map((name) => normalizeKey(name)),
@@ -1900,82 +1457,43 @@ export default function Dashboard() {
           return byId || byName;
         });
 
-        const buildAceiteQuery = () =>
-          supabaseDash
-            .from("v_dash_aceite_digital_active")
-            .select("vendor_user_id, vendor_name, vidas, entry_date");
-
-        const applyVendorFilter = (query: ReturnType<typeof buildAceiteQuery>) => {
-          if (vendorIds.length && vendorNames.length) {
-            return query.or(
-              `vendor_user_id.in.(${formatOrValues(vendorIds)}),vendor_name.in.(${formatOrValues(vendorNames)})`,
-            );
-          }
-          if (vendorIds.length) return query.in("vendor_user_id", vendorIds);
-          if (vendorNames.length) return query.in("vendor_name", vendorNames);
-          return query;
-        };
-        const applyGlobalRange = (query: ReturnType<typeof buildAceiteQuery>) =>
-          query.gte("entry_date", globalFrom).lte("entry_date", globalTo);
-
-        const todayQuery = applyVendorFilter(
-          applyGlobalRange(buildAceiteQuery().eq("entry_date", todayKey)),
+        const periodRows = allAcceptances.filter((acceptance) =>
+          acceptance.entry_date !== null && acceptance.entry_date >= globalFrom && acceptance.entry_date <= globalTo &&
+          matchesVendorScope(acceptance.vendor_user_id, acceptance.vendor_name ?? null),
         );
-        const weekQuery = applyVendorFilter(
-          applyGlobalRange(buildAceiteQuery().gte("entry_date", weekStartKey).lte("entry_date", todayKey)),
-        );
-        const monthQuery = applyVendorFilter(
-          applyGlobalRange(buildAceiteQuery().gte("entry_date", monthStartKey).lte("entry_date", monthEndKey)),
-        );
-        const periodQuery = applyVendorFilter(
-          applyGlobalRange(buildAceiteQuery()),
-        );
-        const allTimeQuery = applyVendorFilter(applyGlobalRange(buildAceiteQuery()));
+        const todayRows = periodRows.filter((row) => row.entry_date === todayKey);
+        const weekRows = periodRows.filter((row) => row.entry_date !== null && row.entry_date >= weekStartKey && row.entry_date <= todayKey);
+        const monthRows = periodRows.filter((row) => row.entry_date !== null && row.entry_date >= monthStartKey && row.entry_date <= monthEndKey);
 
-        const [
-          { data: todayRows, error: todayError },
-          { data: weekRows, error: weekError },
-          { data: monthRows, error: monthError },
-          { data: periodRows, error: periodError },
-          { data: allRows, error: allError },
-        ] = await Promise.all([todayQuery, weekQuery, monthQuery, periodQuery, allTimeQuery]);
-
-        if (!active) return;
-        if (todayError) throw new Error(todayError.message);
-        if (weekError) throw new Error(weekError.message);
-        if (monthError) throw new Error(monthError.message);
-        if (periodError) throw new Error(periodError.message);
-        if (allError) throw new Error(allError.message);
-
-        const sumRows = (rows: typeof todayRows) =>
-          (rows ?? []).reduce((acc, row) => {
+        const sumRows = (rows: typeof periodRows) =>
+          rows.reduce((acc, row) => {
             const value = Number(row.vidas ?? 0);
             return acc + (Number.isFinite(value) ? value : 0);
           }, 0);
 
         const acceptedTodayIds = new Set(
-          (todayRows ?? []).map((row) => row.vendor_user_id).filter((value): value is string => Boolean(value)),
+          todayRows.map((row) => row.vendor_user_id).filter((value): value is string => Boolean(value)),
         );
         const acceptedTodayNames = new Set(
-          (todayRows ?? [])
+          todayRows
             .map((row) => row.vendor_name)
             .filter((value): value is string => Boolean(value))
             .map((name) => normalizeKey(name)),
         );
         const acceptedWeekIds = new Set(
-          (weekRows ?? []).map((row) => row.vendor_user_id).filter((value): value is string => Boolean(value)),
+          weekRows.map((row) => row.vendor_user_id).filter((value): value is string => Boolean(value)),
         );
         const acceptedWeekNames = new Set(
-          (weekRows ?? [])
+          weekRows
             .map((row) => row.vendor_name)
             .filter((value): value is string => Boolean(value))
             .map((name) => normalizeKey(name)),
         );
         const acceptedPeriodIds = new Set(
-          (periodRows ?? []).map((row) => row.vendor_user_id).filter((value): value is string => Boolean(value)),
+          periodRows.map((row) => row.vendor_user_id).filter((value): value is string => Boolean(value)),
         );
         const acceptedPeriodNames = new Set(
-          (periodRows ?? [])
+          periodRows
             .map((row) => row.vendor_name)
             .filter((value): value is string => Boolean(value))
             .map((name) => normalizeKey(name)),
@@ -2036,7 +1554,7 @@ export default function Dashboard() {
 
         if (!active) return;
         setDigitalSummary({
-          allTimeTotalVidas: sumRows(allRows),
+          allTimeTotalVidas: sumRows(periodRows),
           monthTotalVidas: sumRows(monthRows),
           periodTotalVidas: sumRows(periodRows),
           periodRegistered,
@@ -2073,6 +1591,8 @@ export default function Dashboard() {
     monthStartKey,
     todayKey,
     weekStartKey,
+    role,
+    session?.user.id,
   ]);
 
   useEffect(() => {
@@ -2083,20 +1603,15 @@ export default function Dashboard() {
       setSupervisorVisitLoading(true);
       setSupervisorVisitError(null);
       try {
-        const { data, error: visitsError } = await supabaseDash
-          .from("v_dash_visits_active")
-          .select(
-            "id, cliente_id, visit_date, completed_at, completed_vidas, supervisor_reason, assigned_to_user_id, assigned_to_name, register_mode",
-          )
-          .eq("visit_type", VISIT_TYPE.SUPERVISOR_RELACIONAMENTO)
-          .gte("visit_date", globalFrom)
-          .lte("visit_date", globalTo)
-          .order("visit_date", { ascending: false });
-
-        if (visitsError) throw new Error(visitsError.message);
+        const data = await fetchDashboardVisits({
+          from: globalFrom,
+          toExclusive: addDaysToDateKey(globalTo, 1),
+          visitType: VISIT_TYPE.SUPERVISOR_RELACIONAMENTO,
+          order: "desc",
+        });
         if (!active) return;
 
-        const rows = (data ?? []) as unknown as SupervisorVisitDashboardRow[];
+        const rows = data as SupervisorVisitDashboardRow[];
         const clienteIds = Array.from(
           new Set(
             rows
@@ -2105,20 +1620,7 @@ export default function Dashboard() {
           ),
         );
 
-        const clientesById = new Map<string, { empresa: string | null; nome_fantasia: string | null }>();
-        for (let index = 0; index < clienteIds.length; index += 500) {
-          const chunk = clienteIds.slice(index, index + 500);
-          if (chunk.length === 0) continue;
-          const { data: clientesData, error: clientesError } = await supabaseDash
-            .from("v_dash_clientes_active")
-            .select("id, empresa, nome_fantasia")
-            .in("id", chunk);
-          if (clientesError) throw new Error(clientesError.message);
-          (clientesData ?? []).forEach((row) => {
-            const item = row as { id: string; empresa: string | null; nome_fantasia: string | null };
-            clientesById.set(item.id, { empresa: item.empresa, nome_fantasia: item.nome_fantasia });
-          });
-        }
+        const clientesById = await fetchDashboardCompaniesByIds(clienteIds);
 
         const rowsWithCliente = rows.map((row) => ({
           ...row,
@@ -2775,6 +2277,11 @@ export default function Dashboard() {
         <section className="dashboard-card rounded-2xl p-4 md:p-5">
           <h3 className="font-display text-lg text-ink">Ações por vendedor</h3>
           <p className="mt-1 text-xs text-ink/60">Clique no nome do vendedor para escolher uma ou mais datas.</p>
+          {localActionRouteError && (
+            <p role="alert" className="mt-3 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-700">
+              Falha ao carregar as visitas das ações: {localActionRouteError}
+            </p>
+          )}
           <div className="mt-4 grid gap-4 lg:grid-cols-[240px_360px_1fr]">
             <div className="rounded-xl border border-sea/20 bg-sand/20 p-3">
               <p className="text-xs font-semibold uppercase tracking-wide text-ink/60">Vendedores</p>
@@ -2827,6 +2334,12 @@ export default function Dashboard() {
           )}
         </section>
       )}
+
+      {supervisorLookupError || vendorLookupError ? (
+        <div className="dashboard-status-danger rounded-2xl border p-4 text-sm">
+          Falha ao carregar os perfis do painel: {[supervisorLookupError, vendorLookupError].filter(Boolean).join("; ")}
+        </div>
+      ) : null}
 
       {loading ? (
         <div className="glass-pane rounded-2xl p-4 text-sm text-ink/70 md:p-6">

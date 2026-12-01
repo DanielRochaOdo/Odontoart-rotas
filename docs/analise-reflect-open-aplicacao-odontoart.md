@@ -103,7 +103,7 @@ O projeto tem 304 arquivos versionados e 148 migrations SQL no checkout analisad
 | Empresas são a referência cadastral central | [clientesApi](../src/lib/clientesApi.ts), [remoção da antiga tabela agenda](../supabase/migrations/2026040101_drop_agenda_table.sql) | Novas notas e referências devem usar `clientes.id` e `visits.id`; não recriar o cadastro legado |
 | Já há histórico por empresa | `fetchClienteHistory` em [clientesApi](../src/lib/clientesApi.ts) | Um painel de contexto pode começar com dados existentes |
 | Há observações e instruções comerciais | [tipos de cliente](../src/types/clientes.ts), [Visitas](../src/pages/Visitas.tsx) | Existe conteúdo útil para busca e resumos, sem criar primeiro uma base documental genérica |
-| Dashboard pode usar banco de leitura separado | [supabaseDashboard](../src/lib/supabaseDashboard.ts), [sincronização](dashboard-sync.md) | Exibir atualização dos dados e distinguir projeção de fonte oficial |
+| Dashboard usava banco de leitura separado (legado) | [Dashboard](../src/pages/Dashboard.tsx), [sincronizacao](dashboard-sync.md) | As leituras da interface foram migradas para a API PostgreSQL nativa; reconciliar resultados em staging antes de encerrar a replica na virada |
 | Já há sincronização incremental servidor-servidor | [Edge Function](../supabase/functions/sync-dashboard-incremental/index.ts) | Cursor, checkpoint e lock são ativos existentes; não confundir com suporte offline do celular |
 | Há índices e consultas especializadas | [índices de busca](../supabase/migrations/2026040802_routes_search_indexes.sql), [agendaApi](../src/lib/agendaApi.ts) | Preservar otimizações; validar planos e resultados antes de introduzir nova busca |
 | PWA faz precache do aplicativo | [configuração Vite](../vite.config.ts) | Aplicativo instalável não significa gravação operacional offline |
@@ -248,9 +248,9 @@ Controlar tamanho de contexto, rodadas, tempo, cancelamento, quantidade de chama
 
 ## 9. Pré-requisitos encontrados na base atual
 
-### Acesso ao Dashboard
+### Acesso legado a replica do Dashboard
 
-O [SQL de políticas](sql/dashboard_rls_policies.sql) contém `FOR SELECT USING (true)` para `dash_visits`, `dash_aceite_digital`, `dash_clientes` e `dash_profiles`, sem restrição de role nessa política. O [cliente do Dashboard](../src/lib/supabaseDashboard.ts) é separado e usa chave pública, sem configuração de propagação da sessão principal nesse arquivo.
+O SQL das tabelas `dash_visits`, `dash_aceite_digital`, `dash_clientes` e `dash_profiles` descreve a configuracao historica da replica. O frontend ja nao importa o cliente Supabase secundario; as leituras da aba Visao usam endpoints autenticados na API nativa. A sincronizacao secundaria permanece no repositorio ate a janela de virada.
 
 **Conclusão estática:** esse SQL permite a leitura de todas as linhas a quem possua o privilégio SQL correspondente. A exposição efetiva depende dos grants, views, políticas e configuração aplicados no ambiente. Não foi comprovada uma exposição em produção.
 

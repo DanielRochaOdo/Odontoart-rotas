@@ -14,6 +14,10 @@ dist-ssr
 .env
 .env.*
 !.env.example
+server/.supabase-source-url
+server/.supabase-source-ca.crt
+server/api-edge/tls/*.pem
+server/backups/
 supabase/.temp/
 
 # Editor directories and files

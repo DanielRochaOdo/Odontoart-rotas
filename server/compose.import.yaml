@@ -1,0 +1,40 @@
+services:
+  importer:
+    logging:
+      driver: local
+      options:
+        max-size: "20m"
+        max-file: "5"
+        compress: "true"
+    build:
+      context: .
+      dockerfile: Dockerfile
+    profiles: [migration]
+    environment:
+      DB_HOST: database
+      DB_PORT: 5432
+      DB_NAME: ${DB_NAME:?Set DB_NAME in server/.env}
+      DB_USER: ${DB_MIGRATOR_USER:?Set DB_MIGRATOR_USER in server/.env}
+      DB_PASSWORD: ${DB_MIGRATOR_PASSWORD:?Set DB_MIGRATOR_PASSWORD in server/.env}
+      DB_RUNTIME_ROLE: ${DB_RUNTIME_ROLE:?Set DB_RUNTIME_ROLE in server/.env}
+      PG_POOL_MAX: 1
+      HOST: 0.0.0.0
+      PORT: 3000
+      APP_ORIGIN: ${APP_ORIGIN:?Set APP_ORIGIN in server/.env}
+      AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:?Set AUTH_COOKIE_SECURE in server/.env}
+      AUTH_SESSION_TTL_SECONDS: ${AUTH_SESSION_TTL_SECONDS:?Set AUTH_SESSION_TTL_SECONDS in server/.env}
+      SUPABASE_SOURCE_DATABASE_URL_FILE: /run/secrets/supabase_source_database_url
+      SUPABASE_SOURCE_DATABASE_CA_FILE: /run/secrets/supabase_source_database_ca
+    secrets:
+      - supabase_source_database_url
+      - supabase_source_database_ca
+    depends_on:
+      database:
+        condition: service_healthy
+    command: ["node", "dist/import.js"]
+
+secrets:
+  supabase_source_database_url:
+    file: ${SUPABASE_SOURCE_DATABASE_URL_FILE:?Set SUPABASE_SOURCE_DATABASE_URL_FILE in server/.env}
+  supabase_source_database_ca:
+    file: ${SUPABASE_SOURCE_DATABASE_CA_FILE:?Set SUPABASE_SOURCE_DATABASE_CA_FILE in server/.env}

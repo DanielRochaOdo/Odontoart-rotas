@@ -1,4 +1,4 @@
-import { supabase } from "./supabase";
+import { deleteNativeApi, patchNativeApi, postNativeApi } from "./nativeApi";
 import type { UserRole } from "../types/roles";
 
 export type SystemNewsType = "MELHORIA" | "ATUALIZACAO" | "CORRECAO" | "MANUTENCAO" | "AVISO";
@@ -28,9 +28,7 @@ export type SystemNewsRow = {
   updated_by: string | null;
 };
 
-export type SystemNewsRowWithRead = SystemNewsRow & {
-  isRead: boolean;
-};
+export type SystemNewsRowWithRead = SystemNewsRow & { isRead: boolean };
 
 export type SystemNewsFilters = {
   from: string;
@@ -41,76 +39,25 @@ export type SystemNewsFilters = {
   search: string;
 };
 
+type SystemNewsPayload = Omit<SystemNewsRow, "id" | "created_at" | "updated_at" | "created_by" | "updated_by">;
+
 export const SYSTEM_NEWS_PAGE_SIZE = 10;
 
-export const fetchSystemNews = async ({
-  filters,
-  page,
-  role,
-}: {
-  filters: SystemNewsFilters;
-  page: number;
-  role: UserRole;
-}) => {
-  let query = supabase
-    .from("system_news")
-    .select("*", { count: "exact" })
-    .order("data_publicacao", { ascending: false })
-    .order("created_at", { ascending: false })
-    .range((page - 1) * SYSTEM_NEWS_PAGE_SIZE, page * SYSTEM_NEWS_PAGE_SIZE - 1);
+export const fetchSystemNews = async ({ filters, page }: { filters: SystemNewsFilters; page: number }) =>
+  postNativeApi<{ rows: SystemNewsRowWithRead[]; count: number }>("/api/system-news/page", { filters, page });
 
-  if (filters.from) query = query.gte("data_publicacao", filters.from);
-  if (filters.to) query = query.lte("data_publicacao", `${filters.to}T23:59:59.999Z`);
-  if (filters.modulo && filters.modulo !== "TODOS") query = query.eq("modulo", filters.modulo);
-  if (filters.tipo && filters.tipo !== "TODOS") query = query.eq("tipo", filters.tipo);
-  if (filters.ativo && filters.ativo !== "TODOS") query = query.eq("ativo", filters.ativo === "ATIVO");
-  if (filters.search.trim()) {
-    const term = `%${filters.search.trim()}%`;
-    query = query.or(`titulo.ilike.${term},descricao.ilike.${term}`);
-  }
+export const requestSystemNewsAdminAccess = async (password: string) =>
+  postNativeApi<{ authorized: true }>("/api/system-news/admin-access", { password: password.trim() });
 
-  const { data, error, count } = await query;
-  if (error) throw new Error(error.message);
-  const rows = (data ?? []) as SystemNewsRow[];
-  const ids = rows.map((row) => row.id);
-  let readIds = new Set<string>();
-  if (ids.length > 0) {
-    const { data: readsData, error: readsError } = await supabase
-      .from("system_news_reads")
-      .select("update_id")
-      .in("update_id", ids);
-    if (readsError) throw new Error(readsError.message);
-    readIds = new Set((readsData ?? []).map((row) => String((row as { update_id: string }).update_id)));
-  }
-  return {
-    rows: rows.map((row) => ({ ...row, isRead: readIds.has(row.id) })) as SystemNewsRowWithRead[],
-    count: count ?? 0,
-    role,
-  };
+export const createSystemNews = async (payload: SystemNewsPayload) => {
+  const result = await postNativeApi<{ data: SystemNewsRow }>("/api/system-news", payload);
+  return result.data;
 };
 
-export const requestSystemNewsAdminAccess = async (password: string) => {
-  const sanitizedPassword = password.trim();
-  const { data, error } = await supabase.rpc("system_news_request_admin_access", {
-    p_password: sanitizedPassword,
-  });
-  if (error) throw new Error(error.message);
-  return Boolean(data);
+export const updateSystemNews = async (id: string, payload: Partial<SystemNewsPayload>) => {
+  const result = await patchNativeApi<{ data: SystemNewsRow }>(`/api/system-news/${encodeURIComponent(id)}`, payload);
+  return result.data;
 };
 
-export const createSystemNews = async (payload: Omit<SystemNewsRow, "id" | "created_at" | "updated_at" | "created_by" | "updated_by">) => {
-  const { data, error } = await supabase.from("system_news").insert(payload).select("*").single();
-  if (error) throw new Error(error.message);
-  return data as SystemNewsRow;
-};
-
-export const updateSystemNews = async (id: string, payload: Partial<SystemNewsRow>) => {
-  const { data, error } = await supabase.from("system_news").update(payload).eq("id", id).select("*").single();
-  if (error) throw new Error(error.message);
-  return data as SystemNewsRow;
-};
-
-export const deleteSystemNews = async (id: string) => {
-  const { error } = await supabase.from("system_news").delete().eq("id", id);
-  if (error) throw new Error(error.message);
-};
+export const deleteSystemNews = async (id: string) =>
+  deleteNativeApi(`/api/system-news/${encodeURIComponent(id)}`);

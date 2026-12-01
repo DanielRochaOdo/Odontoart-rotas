@@ -101,13 +101,13 @@ O script:
 - Reconcilia `DELETE` fisico via `audit_logs` e marca `deleted_at` no espelho.
 - Escreve auditoria da execucao.
 
-## Regra de frontend
+## Regra historica de frontend
 
-- O frontend do dashboard nao deve consultar tabelas base do primario (`visits`, `clientes`, `aceite_digital`, `profiles`) para KPIs/graficos.
-- O frontend deve consultar `dash_*` ou preferencialmente as views `v_dash_*_active`.
-- Registros com `deleted_at` devem ser sempre excluidos da leitura ativa.
-- Tabelas operacionais de sync (`dashboard_sync_runs`, `dashboard_sync_state`, `dashboard_sync_lock`) nao devem ser expostas diretamente ao anon.
+Estas instrucoes descrevem a arquitetura legada da replica. O frontend atual da migracao nativa consulta `/api/dashboard/*` no PostgreSQL canonico e nao deve voltar a depender de `dash_*` ou `v_dash_*_active`.
 
+Mantenha a funcao de sincronizacao sem alteracoes ate a janela final de virada. A reconciliacao em staging deve comparar a saida nativa com a replica antes de desativar o job.
+
+Tabelas operacionais de sync (`dashboard_sync_runs`, `dashboard_sync_state`, `dashboard_sync_lock`) nao sao registros de negocio e nao fazem parte da importacao do banco nativo.
 ## 5) Backfill x Incremental
 
 ### Incremental (padrao)

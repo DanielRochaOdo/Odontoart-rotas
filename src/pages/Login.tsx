@@ -5,7 +5,7 @@ import { Eye, EyeOff } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 
 export default function Login() {
-  const { session, signIn, accessDeniedMessage, loading: authLoading } = useAuth();
+  const { session, signIn, accessDeniedMessage, profileError, loading: authLoading } = useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -143,9 +143,9 @@ export default function Login() {
               </div>
             </label>
 
-            {accessDeniedMessage || error ? (
+            {accessDeniedMessage || profileError || error ? (
               <p className={["rotas-login-v2-error text-sm", isDarkMode ? "text-red-300" : "text-red-500"].join(" ")}>
-                {accessDeniedMessage ?? error}
+                {accessDeniedMessage ?? profileError ?? error}
               </p>
             ) : null}
 

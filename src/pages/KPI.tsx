@@ -2,7 +2,14 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import "./kpi-glass-v2.css";
 import { createPortal } from "react-dom";
 import { useAuth } from "../context/AuthContext";
-import { supabase } from "../lib/supabase";
+import {
+  fetchKpiMonthlyMovements,
+  fetchKpiMovementRowsByRunId,
+  fetchLatestKpiSyncRun,
+  startKpiSync,
+  stopKpiSync as stopNativeKpiSync,
+  type KpiSyncRun,
+} from "../lib/kpiApi";
 
 type KpiMovementRow = {
   id: string;
@@ -36,23 +43,7 @@ const KPI_STATUS_LABELS: Record<KpiStatus, string> = {
   neutro: "Neutro",
 };
 
-type SyncRunBanner = {
-  id: string;
-  status: string;
-  total_codes: number;
-  processed_codes: number;
-  failed_codes: number;
-  started_at: string;
-  finished_at: string | null;
-  source: string;
-  current_code: string | null;
-  current_stage: string | null;
-  current_code_started_at: string | null;
-  current_attempt: number | null;
-  last_progress_at: string | null;
-  period_start_date: string | null;
-  period_end_date: string | null;
-} | null;
+type SyncRunBanner = KpiSyncRun | null;
 
 type DonutSlice = {
   label: string;
@@ -75,8 +66,6 @@ type KpiCardDetailModalViewState = {
   search: string;
 };
 
-const KPI_LEDGER_READ_PAGE_SIZE = 1000;
-const KPI_ACTIVE_RUN_STORAGE_KEY = "kpi_active_sync_run_id";
 const DONUT_SIZE = 160;
 const DONUT_STROKE = 22;
 const DONUT_RADIUS = (DONUT_SIZE - DONUT_STROKE) / 2;
@@ -139,9 +128,6 @@ const resolveKpiStatus = (vendas: number, cancelamentos: number): KpiStatus => {
   return "neutro";
 };
 
-const KPI_SYNC_RUN_SELECT_COLUMNS =
-  "id, status, total_codes, processed_codes, failed_codes, started_at, finished_at, source, current_code, current_stage, current_code_started_at, current_attempt, last_progress_at, period_start_date, period_end_date";
-
 const getKpiStageLabel = (stage: string) => {
   switch (stage) {
     case "queued":
@@ -153,37 +139,6 @@ const getKpiStageLabel = (stage: string) => {
   }
 };
 
-const fetchKpiMovementRowsByRunId = async (syncRunId: string) => {
-  const allRows: KpiMovementRow[] = [];
-  for (let offset = 0; ; offset += KPI_LEDGER_READ_PAGE_SIZE) {
-    const { data, error } = await supabase
-      .rpc("kpi_movement_rows_for_run_v1", { p_sync_run_id: syncRunId })
-      .order("competencia", { ascending: true })
-      .order("codigo", { ascending: true })
-      .range(offset, offset + KPI_LEDGER_READ_PAGE_SIZE - 1);
-    if (error) throw new Error(error.message);
-    const rows = (data ?? []) as Array<{
-      id: string; sync_run_id: string; codigo: string; empresa: string | null; competencia: string;
-      entradas: number; saidas: number; saldo: number; categoria: string; consultado_em: string; created_at: string;
-    }>;
-    allRows.push(...rows.map((row) => ({
-      id: row.id,
-      sync_run_id: row.sync_run_id,
-      codigo: row.codigo,
-      empresa: row.empresa,
-      categoria: row.categoria,
-      status: row.categoria.toLowerCase().replaceAll(" ", "_"),
-      delta: row.saldo,
-      entradas: row.entradas,
-      saidas: row.saidas,
-      consultado_em: row.consultado_em,
-      created_at: row.created_at,
-    })));
-    if (rows.length < KPI_LEDGER_READ_PAGE_SIZE) break;
-  }
-  return allRows;
-};
-
 const getRecentCompetences = (count = 12) => {
   const now = new Date();
   return Array.from({ length: count }, (_, index) => {
@@ -193,77 +148,6 @@ const getRecentCompetences = (count = 12) => {
     const label = rawLabel.charAt(0).toLocaleUpperCase("pt-BR") + rawLabel.slice(1);
     return { value, label };
   });
-};
-
-const fetchKpiRowsByCompetence = async (competence: string) => {
-  const allRows: KpiMonthlyHistoryRow[] = [];
-  for (let offset = 0; ; offset += KPI_LEDGER_READ_PAGE_SIZE) {
-    const { data, error } = await supabase
-      .from("kpi_movimentos_mensais")
-      .select("codigo, empresa, competencia, entradas, saidas, saldo")
-      .eq("competencia", competence)
-      .order("codigo", { ascending: true })
-      .range(offset, offset + KPI_LEDGER_READ_PAGE_SIZE - 1);
-    if (error) throw new Error(error.message);
-    const rows = data ?? [];
-    allRows.push(...rows as KpiMonthlyHistoryRow[]);
-    if (rows.length < KPI_LEDGER_READ_PAGE_SIZE) break;
-  }
-  return allRows;
-};
-
-const fetchLatestSyncRunBanner = async () => {
-  const { data, error } = await supabase
-    .from("kpi_sync_runs")
-    .select(KPI_SYNC_RUN_SELECT_COLUMNS)
-    .in("status", ["running", "success"])
-    .order("started_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  if (error) throw new Error(error.message);
-  return (data as SyncRunBanner) ?? null;
-};
-
-const fetchLatestFinishedSyncRunId = async () => {
-  const { data, error } = await supabase
-    .from("kpi_sync_runs")
-    .select("id, status")
-    .eq("status", "success")
-    .order("started_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  if (error) throw new Error(error.message);
-  return data ? String((data as { id: string }).id) : null;
-};
-
-const fetchSyncRunBannerById = async (syncRunId: string) => {
-  const { data, error } = await supabase
-    .from("kpi_sync_runs")
-    .select(KPI_SYNC_RUN_SELECT_COLUMNS)
-    .eq("id", syncRunId)
-    .maybeSingle();
-  if (error) throw new Error(error.message);
-  return (data as SyncRunBanner) ?? null;
-};
-
-const readActiveSyncRunId = () => {
-  try {
-    return window.localStorage.getItem(KPI_ACTIVE_RUN_STORAGE_KEY)?.trim() || "";
-  } catch {
-    return "";
-  }
-};
-
-const writeActiveSyncRunId = (syncRunId: string | null) => {
-  try {
-    if (syncRunId) {
-      window.localStorage.setItem(KPI_ACTIVE_RUN_STORAGE_KEY, syncRunId);
-    } else {
-      window.localStorage.removeItem(KPI_ACTIVE_RUN_STORAGE_KEY);
-    }
-  } catch {
-    // ignore storage failures
-  }
 };
 
 const formatDateTime = (value: string | null | undefined) => {
@@ -601,8 +485,6 @@ export default function KPI() {
   const [codesPage, setCodesPage] = useState(1);
   const movementLoadSequenceRef = useRef(0);
   const movementLoadKeyRef = useRef("");
-  const workerRecoveryRequestedAtRef = useRef<Record<string, number>>({});
-  const failedRunLookupRef = useRef("");
   const historyCompetenceOptions = useMemo(() => getRecentCompetences(), []);
 
   const syncProgressPercent =
@@ -1047,12 +929,19 @@ export default function KPI() {
   const loadKpiMovementRowsForRun = async (syncRunId: string, loadSequence: number) => {
     const rows = await fetchKpiMovementRowsByRunId(syncRunId);
     if (loadSequence !== movementLoadSequenceRef.current) return;
-    if (rows.length === 0) {
-      setCurrentMovementRows([]);
-      return;
-    }
-
-    setCurrentMovementRows(rows);
+    setCurrentMovementRows(rows.map((row) => ({
+      id: row.id,
+      sync_run_id: row.sync_run_id,
+      codigo: row.codigo,
+      empresa: row.empresa,
+      categoria: row.categoria,
+      status: row.categoria.toLowerCase().replaceAll(" ", "_"),
+      delta: row.saldo,
+      entradas: row.entradas,
+      saidas: row.saidas,
+      consultado_em: row.consultado_em,
+      created_at: row.created_at,
+    })));
   };
 
   const runKpiSync = async () => {
@@ -1082,58 +971,13 @@ export default function KPI() {
     setPeriodError(null);
 
     try {
-      const { data, error } = await supabase.functions.invoke("kpi-sync-daily", {
-        body: {
-          source: "api_daily",
-          triggered_by: "manual_ui_full_sync",
-          data_inicio: periodStartDate,
-          data_fim: periodEndDate,
-        },
-      });
-      if (error) throw new Error(error.message);
-      if (data && typeof data === "object" && "error" in data && typeof (data as { error?: unknown }).error === "string") {
-        throw new Error(String((data as { error?: string }).error));
-      }
-      if (data && typeof data === "object") {
-        const payload = data as {
-          sync_run_id?: string;
-          run_id?: string;
-          status?: string;
-          total_codes?: number;
-          processed_codes?: number;
-          remaining_codes?: number;
-          current_stage?: string | null;
-          data_inicio?: string;
-          data_fim?: string;
-        };
-        const runId = payload.sync_run_id ?? payload.run_id;
-        if (runId) {
-          writeActiveSyncRunId(runId);
-          setSyncRunBanner((current) => ({
-            id: runId,
-            status: payload.status ?? "running",
-            total_codes: payload.total_codes ?? current?.total_codes ?? 0,
-            processed_codes: payload.processed_codes ?? current?.processed_codes ?? 0,
-            failed_codes: current?.failed_codes ?? 0,
-            started_at: current?.started_at ?? new Date().toISOString(),
-            finished_at: current?.finished_at ?? null,
-            source: current?.source ?? "api_daily",
-            current_code: current?.current_code ?? null,
-            current_stage: payload.current_stage ?? current?.current_stage ?? "queued",
-            current_code_started_at: current?.current_code_started_at ?? null,
-            current_attempt: current?.current_attempt ?? null,
-            last_progress_at: current?.last_progress_at ?? new Date().toISOString(),
-            period_start_date: payload.data_inicio ?? periodStartDate,
-            period_end_date: payload.data_fim ?? periodEndDate,
-          }));
-        }
-      }
+      const run = await startKpiSync(periodStartDate, periodEndDate);
+      movementLoadKeyRef.current = "";
+      setSyncRunBanner(run);
+      setCurrentMovementRows([]);
       setSyncMessage("Sincronização completa iniciada.");
-      const banner = await fetchLatestSyncRunBanner();
-      setSyncRunBanner(banner);
-      if (banner?.id) writeActiveSyncRunId(banner.id);
     } catch (error) {
-      setSyncError(error instanceof Error ? error.message : "Falha ao iniciar sincronização.");
+      setSyncError(error instanceof Error ? error.message : "Falha ao iniciar sincronizacao.");
     } finally {
       setSyncingKpi(false);
     }
@@ -1144,60 +988,85 @@ export default function KPI() {
     setSyncingKpi(true);
     setSyncError(null);
     try {
-      const { data, error } = await supabase.functions.invoke("kpi-sync-daily", {
-        body: {
-          mode: "stop",
-          sync_run_id: syncRunBanner.id,
-        },
-      });
-      if (error) throw new Error(error.message);
-      if (data && typeof data === "object" && "error" in data && typeof (data as { error?: unknown }).error === "string") {
-        throw new Error(String((data as { error?: string }).error));
-      }
-      const banner = await fetchLatestSyncRunBanner();
+      const banner = await stopNativeKpiSync(syncRunBanner.id);
       setSyncRunBanner(banner);
-      if (banner?.status !== "running") writeActiveSyncRunId(null);
+      movementLoadKeyRef.current = "";
+      setCurrentMovementRows([]);
       setSyncMessage("Sincronização interrompida.");
     } catch (error) {
-      setSyncError(error instanceof Error ? error.message : "Falha ao interromper sincronização.");
+      setSyncError(error instanceof Error ? error.message : "Falha ao interromper sincronizacao.");
     } finally {
       setSyncingKpi(false);
     }
   };
-
   useEffect(() => {
     if (!canAccess) return;
     let cancelled = false;
+    let timeoutId: number | null = null;
 
-    const hydratePersistedKpiData = async () => {
+    const refreshSyncRunBanner = async () => {
+      let nextDelayMs = 30_000;
       try {
-        const activeRunId = readActiveSyncRunId();
-        if (activeRunId) return;
-        const banner = await fetchLatestSyncRunBanner();
+        const banner = await fetchLatestKpiSyncRun();
         if (cancelled) return;
-        if (banner?.status === "running") return;
-        if (banner?.period_start_date && banner?.period_end_date) {
+        setSyncRunBanner(banner);
+        if (!banner) {
+          movementLoadKeyRef.current = "";
+          movementLoadSequenceRef.current += 1;
+          setCurrentMovementRows([]);
+        } else {
           setPeriodStartDate(banner.period_start_date);
           setPeriodEndDate(banner.period_end_date);
-        }
-        if (cancelled) return;
-        if (banner?.status === "success") {
-          const loadSequence = movementLoadSequenceRef.current + 1;
-          movementLoadSequenceRef.current = loadSequence;
-          await loadKpiMovementRowsForRun(banner.id, loadSequence);
-          return;
+          if (banner.status === "running") {
+            nextDelayMs = 5_000;
+            if (movementLoadKeyRef.current !== `running:${banner.id}`) {
+              movementLoadKeyRef.current = `running:${banner.id}`;
+              movementLoadSequenceRef.current += 1;
+              setCurrentMovementRows([]);
+              setSyncError(null);
+            }
+          } else if (banner.status === "failed") {
+            const loadKey = `failed:${banner.id}`;
+            if (movementLoadKeyRef.current !== loadKey) {
+              movementLoadKeyRef.current = loadKey;
+              movementLoadSequenceRef.current += 1;
+              setCurrentMovementRows([]);
+            }
+            setSyncError(banner.error_message ?? "A execução KPI falhou sem registrar error_message.");
+          } else {
+            const loadKey = `success:${banner.id}`;
+            if (movementLoadKeyRef.current !== loadKey) {
+              movementLoadKeyRef.current = loadKey;
+              const loadSequence = movementLoadSequenceRef.current + 1;
+              movementLoadSequenceRef.current = loadSequence;
+              try {
+                await loadKpiMovementRowsForRun(banner.id, loadSequence);
+                if (!cancelled && loadSequence === movementLoadSequenceRef.current) setSyncError(null);
+              } catch (error) {
+                if (!cancelled && loadSequence === movementLoadSequenceRef.current) {
+                  setSyncError(error instanceof Error ? error.message : "Falha ao carregar os movimentos da execução KPI.");
+                }
+              }
+            }
+          }
         }
       } catch (error) {
-        if (!cancelled) {
-        setSyncError(error instanceof Error ? error.message : "Erro ao carregar o historico KPI.");
-        }
+        if (!cancelled) setSyncError(error instanceof Error ? error.message : "Falha ao consultar o estado da execução KPI.");
       }
+      if (cancelled) return;
+      timeoutId = window.setTimeout(() => {
+        if (document.visibilityState === "visible" && navigator.onLine) {
+          void refreshSyncRunBanner();
+        } else {
+          timeoutId = window.setTimeout(() => void refreshSyncRunBanner(), 30_000);
+        }
+      }, nextDelayMs);
     };
 
-    void hydratePersistedKpiData();
-
+    void refreshSyncRunBanner();
     return () => {
       cancelled = true;
+      if (timeoutId !== null) window.clearTimeout(timeoutId);
     };
   }, [canAccess]);
 
@@ -1213,12 +1082,12 @@ export default function KPI() {
     setMonthlyHistoryRows([]);
     setMonthlyHistoryError(null);
     setMonthlyHistoryLoading(true);
-    void fetchKpiRowsByCompetence(historyCompetence)
+    void fetchKpiMonthlyMovements(historyCompetence)
       .then((rows) => {
         if (!cancelled) setMonthlyHistoryRows(rows);
       })
       .catch((error) => {
-        if (!cancelled) setMonthlyHistoryError(error instanceof Error ? error.message : "Erro ao carregar o historico KPI.");
+        if (!cancelled) setMonthlyHistoryError(error instanceof Error ? error.message : "Erro ao carregar o histórico KPI.");
       })
       .finally(() => {
         if (!cancelled) setMonthlyHistoryLoading(false);
@@ -1227,92 +1096,6 @@ export default function KPI() {
       cancelled = true;
     };
   }, [canAccess, activeKpiTab, historyCompetence, syncRunBanner?.finished_at]);
-
-  useEffect(() => {
-    if (!canAccess) return;
-    let cancelled = false;
-    let timeoutId: number | null = null;
-    const activeRunId = readActiveSyncRunId();
-
-    const refreshSyncRunBanner = async () => {
-      try {
-        const banner = activeRunId ? await fetchSyncRunBannerById(activeRunId) : await fetchLatestSyncRunBanner();
-        if (!cancelled) setSyncRunBanner(banner);
-        if (!cancelled && activeRunId && (!banner || banner.status !== "running")) {
-          writeActiveSyncRunId(null);
-        }
-        if (!cancelled && banner?.id && banner.status !== "running") {
-          const loadKey = `finished:${banner.id}:${banner.status}`;
-          if (movementLoadKeyRef.current !== loadKey) {
-            movementLoadKeyRef.current = loadKey;
-            const loadSequence = movementLoadSequenceRef.current + 1;
-            movementLoadSequenceRef.current = loadSequence;
-            void loadKpiMovementRowsForRun(banner.id, loadSequence).catch((error) => {
-              if (loadSequence !== movementLoadSequenceRef.current) return;
-              setSyncError(error instanceof Error ? error.message : "Erro ao carregar o historico KPI.");
-            });
-          }
-
-        }
-        if (!cancelled && banner?.id && banner.status === "running") {
-          const lastProgressAt = Date.parse(banner.last_progress_at ?? banner.started_at);
-          const staleForMs = Date.now() - lastProgressAt;
-          const lastRecoveryAt = workerRecoveryRequestedAtRef.current[banner.id] ?? 0;
-          if (Number.isFinite(staleForMs) && staleForMs >= 300_000 && Date.now() - lastRecoveryAt >= 300_000) {
-            workerRecoveryRequestedAtRef.current[banner.id] = Date.now();
-            void supabase.functions.invoke("kpi-sync-daily", {
-              body: { mode: "continue", sync_run_id: banner.id },
-            }).then(({ error }) => {
-              if (error) console.error("[KPI] worker-recovery-failed", { runId: banner.id, error: error.message });
-            }).catch((error) => {
-              console.error("[KPI] worker-recovery-failed", { runId: banner.id, error });
-            });
-          }
-        }
-        if (!cancelled && banner?.status === "failed" && failedRunLookupRef.current !== banner.id) {
-          const lastSuccessRunId = await fetchLatestFinishedSyncRunId();
-          failedRunLookupRef.current = banner.id;
-          if (lastSuccessRunId) {
-            const loadKey = `success:${lastSuccessRunId}`;
-            if (movementLoadKeyRef.current !== loadKey) {
-              movementLoadKeyRef.current = loadKey;
-              const loadSequence = movementLoadSequenceRef.current + 1;
-              movementLoadSequenceRef.current = loadSequence;
-              void loadKpiMovementRowsForRun(lastSuccessRunId, loadSequence).catch((error) => {
-                if (loadSequence !== movementLoadSequenceRef.current) return;
-                setSyncError(error instanceof Error ? error.message : "Erro ao carregar ultimo KPI concluido.");
-              });
-            }
-          } else {
-            setCurrentMovementRows([]);
-          }
-        }
-      } catch (error) {
-        if (!cancelled) {
-          setSyncError(error instanceof Error ? error.message : "Erro ao carregar status da sincronizacao.");
-        }
-      }
-    };
-
-    const scheduleRefresh = (delayMs: number) => {
-      if (cancelled) return;
-      timeoutId = window.setTimeout(async () => {
-        if (document.visibilityState === "visible" && navigator.onLine) await refreshSyncRunBanner();
-        if (cancelled) return;
-        scheduleRefresh(30000);
-      }, delayMs);
-    };
-
-    void refreshSyncRunBanner().finally(() => {
-      scheduleRefresh(30000);
-    });
-
-    return () => {
-      cancelled = true;
-      if (timeoutId !== null) window.clearTimeout(timeoutId);
-    };
-  }, [canAccess]);
-
   if (!canAccess) {
     return (
       <div className="glass-pane rounded-2xl p-4 text-sm text-ink/70 md:p-6">

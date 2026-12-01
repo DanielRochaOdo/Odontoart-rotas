@@ -1,0 +1,15 @@
+services:
+  api:
+    environment:
+      APP_ORIGIN: "http://localhost:${WEB_HOST_PORT:?Set WEB_HOST_PORT in server/.env}"
+      AUTH_COOKIE_SECURE: "false"
+
+  kpi-worker:
+    environment:
+      APP_ORIGIN: "http://localhost:${WEB_HOST_PORT:?Set WEB_HOST_PORT in server/.env}"
+      AUTH_COOKIE_SECURE: "false"
+
+  migrator:
+    environment:
+      APP_ORIGIN: "http://localhost:${WEB_HOST_PORT:?Set WEB_HOST_PORT in server/.env}"
+      AUTH_COOKIE_SECURE: "false"
