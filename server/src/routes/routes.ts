@@ -46,10 +46,13 @@ export const registerRouteRoutes = (app: FastifyInstance, database: Pool) => {
     if (!account) return;
 
     const result = await database.query(
-      `SELECT id, name, date, assigned_to_user_id, created_by, created_at
-       FROM public.routes
-       WHERE $1::text <> 'VENDEDOR' OR assigned_to_user_id = $2::uuid
-       ORDER BY date DESC NULLS FIRST, id`,
+      `SELECT r.id, r.name, r.date, r.assigned_to_user_id,
+              p.display_name AS assigned_to_name,
+              r.created_by, r.created_at
+       FROM public.routes r
+       LEFT JOIN public.profiles p ON p.user_id = r.assigned_to_user_id
+       WHERE $1::text <> 'VENDEDOR' OR r.assigned_to_user_id = $2::uuid
+       ORDER BY r.date DESC NULLS FIRST, r.id`,
       [account.role, account.id],
     );
     return reply.send({ data: result.rows });
@@ -143,6 +146,7 @@ export const registerRouteRoutes = (app: FastifyInstance, database: Pool) => {
     const assignedTo = parsed.data.assigned_to_user_id ?? null;
 
     const result = await withTransaction(database, async (client) => {
+      const routeDate = parsed.data.date ?? null;
       if (assignedTo) {
         const assignedUser = await client.query(
           "SELECT 1 FROM public.app_users WHERE id = $1::uuid",
@@ -150,6 +154,24 @@ export const registerRouteRoutes = (app: FastifyInstance, database: Pool) => {
         );
         if (assignedUser.rowCount !== 1) {
           return { kind: "invalid-assignee" as const };
+        }
+      }
+
+      if (assignedTo && routeDate) {
+        await client.query(
+          "SELECT pg_advisory_xact_lock(hashtextextended($1::text || ':' || $2::date::text, 0))",
+          [assignedTo, routeDate],
+        );
+        const existing = await client.query<{ id: string; name: string }>(
+          `SELECT id, name
+           FROM public.routes
+           WHERE assigned_to_user_id = $1::uuid AND date = $2::date
+           ORDER BY id
+           LIMIT 1`,
+          [assignedTo, routeDate],
+        );
+        if (existing.rows[0]) {
+          return { kind: "assignment-exists" as const, route: existing.rows[0] };
         }
       }
 
@@ -166,6 +188,13 @@ export const registerRouteRoutes = (app: FastifyInstance, database: Pool) => {
 
     if (result.kind === "invalid-assignee") {
       return reply.code(422).send({ code: "INVALID_ROUTE_ASSIGNEE", message: "O usuário atribuído à rota não existe." });
+    }
+    if (result.kind === "assignment-exists") {
+      return reply.code(409).send({
+        code: "ROUTE_ASSIGNMENT_ALREADY_EXISTS",
+        message: "J\u00e1 existe uma rota para este respons\u00e1vel nesta data. Abra a rota existente para adicionar paradas.",
+        route: result.route,
+      });
     }
     return reply.code(201).send(result.route);
   });
@@ -294,12 +323,65 @@ export const registerRouteRoutes = (app: FastifyInstance, database: Pool) => {
     if (!parsed.success) return sendValidationError(reply, "INVALID_ROUTE_STOP_ID", parsed.error.issues);
 
     const deleted = await withTransaction(database, async (client) => {
-      const deleted = await client.query<{ data: unknown }>(
-        "DELETE FROM public.route_stops AS s WHERE s.id = $1::uuid RETURNING s.id, to_jsonb(s) AS data",
+      const initialStop = await client.query<{ route_id: string | null }>(
+        "SELECT route_id FROM public.route_stops WHERE id = $1::uuid",
         [parsed.data.stopId],
       );
-      const row = deleted.rows[0];
-      if (!row) return false;
+      const initialRouteId = initialStop.rows[0]?.route_id;
+      if (!initialStop.rows[0]) return false;
+
+      if (initialRouteId) {
+        const route = await client.query<{ id: string }>(
+          "SELECT id FROM public.routes WHERE id = $1::uuid FOR UPDATE",
+          [initialRouteId],
+        );
+        if (!route.rows[0]) return false;
+      }
+
+      const selectedStop = await client.query<{ route_id: string | null; empresa_id: string | null; data: unknown }>(
+        "SELECT route_id, empresa_id, to_jsonb(s) AS data FROM public.route_stops s WHERE id = $1::uuid FOR UPDATE",
+        [parsed.data.stopId],
+      );
+      const stop = selectedStop.rows[0];
+      if (!stop) return false;
+      if (stop.route_id !== initialRouteId) {
+        throw new Error(`Route stop ${parsed.data.stopId} changed routes while it was being deleted`);
+      }
+
+      if (stop.route_id && stop.empresa_id) {
+        const visits = await client.query<{ id: string; data: Record<string, unknown> }>(
+          `SELECT id, to_jsonb(v) AS data
+           FROM public.visits v
+           WHERE v.route_id = $1::uuid
+             AND v.empresa_id = $2::uuid
+             AND v.completed_at IS NULL
+           ORDER BY v.id
+           FOR UPDATE`,
+          [stop.route_id, stop.empresa_id],
+        );
+        if (visits.rows.length > 0) {
+          const updated = await client.query<{ id: string; data: Record<string, unknown> }>(
+            `UPDATE public.visits AS v
+             SET route_id = NULL, updated_at = now()
+             WHERE v.id = ANY($1::uuid[])
+             RETURNING v.id, to_jsonb(v) AS data`,
+            [visits.rows.map(({ id }) => id)],
+          );
+          const updatedById = new Map(updated.rows.map((visit) => [visit.id, visit.data]));
+          for (const visit of visits.rows) {
+            const newData = updatedById.get(visit.id);
+            if (!newData) throw new Error(`Visit ${visit.id} disappeared while deleting route stop ${parsed.data.stopId}`);
+            await writeAudit(client, account, "visits", "UPDATE", visit.id, visit.data, newData);
+          }
+        }
+      }
+
+      const removed = await client.query<{ data: unknown }>(
+        "DELETE FROM public.route_stops AS s WHERE s.id = $1::uuid RETURNING to_jsonb(s) AS data",
+        [parsed.data.stopId],
+      );
+      const row = removed.rows[0];
+      if (!row) throw new Error(`Locked route stop ${parsed.data.stopId} disappeared before deletion`);
       await writeAudit(client, account, "route_stops", "DELETE", parsed.data.stopId, row.data, null);
       return true;
     });

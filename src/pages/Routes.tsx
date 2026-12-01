@@ -292,31 +292,37 @@ export default function Routes() {
       <div className="grid gap-6 lg:grid-cols-[320px_1fr]">
         <aside className="space-y-3">
           {routes.map((route) => (
-            <button
+            <div
               key={route.id}
-              type="button"
-              onClick={() => setSelectedRouteId(route.id)}
               className={`w-full rounded-2xl border px-4 py-3 text-left text-sm transition ${
                 selectedRouteId === route.id
                   ? "border-sea bg-sea/10"
                   : "border-sea/20 bg-white/90 hover:border-sea/50"
               }`}
             >
-              <div className="flex items-center justify-between">
-                <span className="font-semibold text-ink">{route.name}</span>
+              <div className="flex items-start justify-between gap-2">
                 <button
                   type="button"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    handleDeleteRoute(route.id);
-                  }}
-                  className="text-xs text-red-500"
+                  onClick={() => setSelectedRouteId(route.id)}
+                  className="min-w-0 flex-1 text-left font-semibold text-ink"
+                >
+                  <span className="block break-words">{route.name}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDeleteRoute(route.id)}
+                  aria-label={`Excluir rota ${route.name}`}
+                  title="Excluir rota"
+                  className="shrink-0 rounded p-1 text-red-500 hover:bg-red-50"
                 >
                   <Trash size={14} />
                 </button>
               </div>
               <p className="text-xs text-ink/60">{formatDateBr(route.date, "Sem data")}</p>
-            </button>
+              <p className="text-xs text-ink/60">
+                {"Respons\u00e1vel: "}{route.assigned_to_name ?? (route.assigned_to_user_id ? `usu\u00e1rio ${route.assigned_to_user_id}` : "n\u00e3o atribu\u00eddo")}
+              </p>
+            </div>
           ))}
         </aside>
 
@@ -329,6 +335,9 @@ export default function Routes() {
                 <div>
                   <h3 className="font-display text-xl text-ink">{selectedRoute.name}</h3>
                   <p className="text-sm text-ink/60">{formatDateBr(selectedRoute.date, "Sem data")}</p>
+                  <p className="text-sm text-ink/60">
+                    {"Respons\u00e1vel: "}{selectedRoute.assigned_to_name ?? (selectedRoute.assigned_to_user_id ? `usu\u00e1rio ${selectedRoute.assigned_to_user_id}` : "n\u00e3o atribu\u00eddo")}
+                  </p>
                 </div>
               </div>
 
