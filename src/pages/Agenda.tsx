@@ -3298,12 +3298,14 @@ export default function Agenda() {
   }
 
   return (
-    <div className="rotas-agenda-v2 space-y-4 md:space-y-6">
-      <header className="rotas-agenda-v2-hero flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <span className="rotas-agenda-v2-eyebrow">ODONTOART · PLANEJAMENTO COMERCIAL</span>
-          <h2 className="font-display text-2xl text-ink">Rotas</h2>
-          <p className="mt-1 text-xs text-ink/65">Pesquisa, seleção de empresas e geração de visitas.</p>
+    <div className="rotas-agenda-v2">
+      <header className="rotas-agenda-v2-hero rounded-2xl border border-sea/15 bg-white/90 p-4 md:p-5">
+        <div className="rotas-agenda-v2-heading-row flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <span className="rotas-agenda-v2-eyebrow"><MapPin size={13} aria-hidden="true" /> ODONTOART · AGENDA+ ROTAS</span>
+            <h2 className="rotas-agenda-v2-title font-display text-2xl text-ink">Rotas</h2>
+            <p className="rotas-agenda-v2-description mt-2 text-sm text-ink/65">Pesquisa, seleção de empresas e geração de visitas.</p>
+          </div>
         </div>
       </header>
 

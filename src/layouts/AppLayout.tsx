@@ -285,7 +285,7 @@ export default function AppLayout() {
             </nav>
 
             <div className={["rotas-sidebar-v2-footer mt-auto border-t p-3", isDarkTheme ? "border-mist/60" : "border-sea/20"].join(" ")}>
-              <div className="mb-3 flex justify-end">
+              <div className={["mb-3 flex", collapsed ? "justify-center" : "justify-end"].join(" ")}>
                 <NotificationsBell />
               </div>
               {enableVendorSettingsInSidebar ? (

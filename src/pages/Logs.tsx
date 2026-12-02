@@ -270,8 +270,8 @@ export default function Logs() {
     <div className="rotas-logs-v2 space-y-4 md:space-y-6">
       <header className="rotas-logs-v2-hero">
         <span className="rotas-logs-v2-eyebrow">ODONTOART · AUDITORIA DE ATIVIDADES</span>
-        <h2 className="font-display text-2xl text-ink">Logs</h2>
-        <p className="mt-2 text-sm text-ink/60">
+        <h2 className="rotas-logs-v2-title font-display text-2xl text-ink">Logs</h2>
+        <p className="rotas-logs-v2-description mt-2 text-sm text-ink/60">
           Registros de cadastro, alteracao e exclusao realizados no sistema.
         </p>
       </header>
@@ -308,15 +308,15 @@ export default function Logs() {
       </div>
 
       {loading ? (
-        <div className="glass-pane rounded-2xl p-4 text-sm text-ink/70 md:p-6">
+        <div className="rotas-logs-v2-state glass-pane rounded-2xl p-4 text-sm text-ink/70 md:p-6">
           Carregando logs...
         </div>
       ) : error ? (
-        <div className="rounded-2xl border border-red-200 bg-red-50 p-6 text-sm text-red-600">
+        <div className="rotas-logs-v2-error rounded-2xl border border-red-200 bg-red-50 p-6 text-sm text-red-600">
           {error}
         </div>
       ) : groupedLogs.length === 0 ? (
-        <div className="glass-pane rounded-2xl p-4 text-sm text-ink/70 md:p-6">
+        <div className="rotas-logs-v2-state glass-pane rounded-2xl p-4 text-sm text-ink/70 md:p-6">
           Nenhum registro encontrado.
         </div>
       ) : (

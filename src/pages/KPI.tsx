@@ -1109,8 +1109,8 @@ export default function KPI() {
       <header className="rotas-kpi-v2-hero flex flex-wrap items-start justify-between gap-3">
         <div>
           <span className="rotas-kpi-v2-eyebrow">ODONTOART · INTELIGENCIA COMERCIAL</span>
-          <h2 className="font-display text-2xl text-ink">KPI</h2>
-          <p className="mt-2 text-sm text-ink/60">
+          <h2 className="rotas-kpi-v2-title font-display text-2xl text-ink">KPI</h2>
+          <p className="rotas-kpi-v2-description mt-2 text-sm text-ink/60">
             Entradas, saidas e status calculados pela movimentacao real de cada empresa no periodo selecionado.
           </p>
         </div>
@@ -1159,7 +1159,7 @@ export default function KPI() {
           </button>
         </div>
       </header>
-      <p className="-mt-2 text-[11px] text-ink/55">Padrao: mes fechado anterior. O intervalo pode ter ate 366 dias.</p>
+      <p className="rotas-kpi-v2-hint text-[11px] text-ink/55">Padrao: mes fechado anterior. O intervalo pode ter ate 366 dias.</p>
       {periodError ? <p className="text-xs text-red-600">{periodError}</p> : null}
 
       <div className="rotas-kpi-v2-status rounded-2xl border border-sea/20 bg-white/90 p-3 text-xs text-ink/70">

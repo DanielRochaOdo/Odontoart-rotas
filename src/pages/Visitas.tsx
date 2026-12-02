@@ -143,6 +143,41 @@ const fetchNativeVisitsForDay = async (
   }
 };
 
+const fetchNativeSupervisorVisitDatesForMonth = async (
+  startDate: string,
+  endDateExclusive: string,
+  assignedToUserId?: string,
+) => {
+  const dates = new Set<string>();
+  let page = 1;
+  let loadedCount = 0;
+  let expectedTotal: number | null = null;
+  while (true) {
+    const query = new URLSearchParams({
+      startDate,
+      endDateExclusive,
+      page: String(page),
+      pageSize: String(VISITS_SELECTED_DAY_PAGE_SIZE),
+      visitType: VISIT_TYPE.SUPERVISOR_RELACIONAMENTO,
+    });
+    if (assignedToUserId) query.set("assignedToUserId", assignedToUserId);
+    const result = await getNativeApi<{ data: Array<Pick<VisitRow, "visit_date">>; total: number }>(
+      `/api/visits?${query.toString()}`,
+    );
+    if (expectedTotal !== null && result.total !== expectedTotal) {
+      throw new Error(`O total de visitas de supervisor mudou durante a leitura: ${expectedTotal} para ${result.total}. Atualize a tela.`);
+    }
+    expectedTotal = result.total;
+    loadedCount += result.data.length;
+    result.data.forEach((visit) => dates.add(extractVisitDateKey(visit.visit_date)));
+    if (loadedCount >= result.total) return dates;
+    if (result.data.length < VISITS_SELECTED_DAY_PAGE_SIZE) {
+      throw new Error(`A consulta retornou ${loadedCount} de ${result.total} visitas de supervisor.`);
+    }
+    page += 1;
+  }
+};
+
 const isVisitRegistered = (
   visit: Pick<VisitRow, "completed_at" | "completed_vidas" | "no_visit_reason">,
 ) =>
@@ -483,6 +518,7 @@ export default function Visitas() {
     () => searchParams.get(VISITAS_VENDOR_QUERY_KEY) ?? storedViewState?.selectedVendorId ?? "all",
   );
   const [monthSummaryCounts, setMonthSummaryCounts] = useState<Map<string, number>>(new Map());
+  const [supervisorSummaryDates, setSupervisorSummaryDates] = useState<Set<string>>(new Set());
   const [dayDetailsByDate, setDayDetailsByDate] = useState<Record<string, VisitRow[]>>({});
   const [dayDetailsLoadingDateKey, setDayDetailsLoadingDateKey] = useState<string | null>(null);
   const [dayDetailsErrorByDate, setDayDetailsErrorByDate] = useState<Record<string, string | null>>({});
@@ -963,6 +999,38 @@ export default function Visitas() {
 
   useEffect(() => {
     let active = true;
+    setSupervisorSummaryDates(new Set());
+
+    if (isVendor) {
+      return () => { active = false; };
+    }
+
+    const year = currentMonth.getFullYear();
+    const monthIndex = currentMonth.getMonth();
+    const startDate = toYmd(year, monthIndex, 1);
+    const nextMonthYear = monthIndex === 11 ? year + 1 : year;
+    const nextMonthIndex = monthIndex === 11 ? 0 : monthIndex + 1;
+    const endDateExclusive = toYmd(nextMonthYear, nextMonthIndex, 1);
+    const assignedToUserId = canManage && selectedVendorId !== "all" ? selectedVendorId : undefined;
+
+    void fetchNativeSupervisorVisitDatesForMonth(startDate, endDateExclusive, assignedToUserId)
+      .then((dates) => {
+        if (active) setSupervisorSummaryDates(dates);
+      })
+      .catch((error) => {
+        if (!active) return;
+        console.error("VISITAS_SUPERVISOR_MONTH_DATES_ERROR", error);
+        setSupervisorSummaryDates(new Set());
+        setError(error instanceof Error ? error.message : "Erro ao carregar os dias com visitas de supervisor.");
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [canManage, currentMonth, isVendor, selectedVendorId]);
+
+  useEffect(() => {
+    let active = true;
     const startedAt = performance.now();
 
     if (lastDayLoadKeyRef.current === dayLoadKey) return;
@@ -1312,7 +1380,7 @@ export default function Visitas() {
   );
 
   const supervisorPinDates = useMemo(() => {
-    const dates = new Set<string>();
+    const dates = new Set(supervisorSummaryDates);
     filteredVisits.forEach((visit) => {
       if (!visit.visit_date) return;
       const hasSupervisorVisitType = isSupervisorVisitType(visit.visit_type);
@@ -1325,7 +1393,7 @@ export default function Visitas() {
       dates.add(key);
     });
     return dates;
-  }, [filteredVisits, supervisorUserIdSet]);
+  }, [filteredVisits, supervisorSummaryDates, supervisorUserIdSet]);
 
   const visitsByDate = useMemo(() => {
     const map = new Map<string, VisitRow[]>();
@@ -2706,13 +2774,13 @@ export default function Visitas() {
   }, [shouldLockSupervisorRegisterMode]);
 
   return (
-    <div className="rotas-visitas-v2 overflow-x-hidden space-y-4 md:space-y-6">
-      <header className="rotas-visitas-v2-hero space-y-3">
-        <div className="flex flex-wrap items-start justify-between gap-4">
+    <div className="rotas-visitas-v2 overflow-x-hidden">
+      <header className="rotas-visitas-v2-hero">
+        <div className="rotas-visitas-v2-heading-row flex flex-wrap items-start justify-between gap-4">
           <div>
             <span className="rotas-visitas-v2-eyebrow">ODONTOART · AGENDA DE VISITAS</span>
-            <h2 className="font-display text-2xl text-ink">Agenda</h2>
-            <p className="mt-2 text-sm text-ink/60">
+            <h2 className="rotas-visitas-v2-title font-display text-2xl text-ink">Agenda</h2>
+            <p className="rotas-visitas-v2-description">
               Calendario de visitas de vendedores e supervisores. Clique em um dia para ver os detalhes.
             </p>
           </div>
@@ -2847,7 +2915,7 @@ export default function Visitas() {
                   ? 0
                   : visitsByDate.get(key)?.length ?? monthSummaryCounts.get(key) ?? 0;
                 const hasVisits = count > 0;
-                const hasSupervisorVisitForLoggedUser = supervisorPinDates.has(key);
+                const hasSupervisorVisit = supervisorPinDates.has(key);
                 const isSelected = selectedDate ? isSameDay(day, selectedDate) : false;
                 const maxDate = isVendor && maxVisibleDate ? new Date(`${maxVisibleDate}T12:00:00`) : null;
                 const isDisabled = isVendor && (!vendorGateResolved || !maxDate || isAfter(day, maxDate));
@@ -2859,9 +2927,10 @@ export default function Visitas() {
                     disabled={isDisabled}
                     aria-pressed={isSelected}
                     data-has-visits={hasVisits}
+                    data-has-supervisor-visit={hasSupervisorVisit}
                     title={
                       hasVisits
-                        ? `${count} visita(s) em ${format(day, "dd/MM/yyyy")}${hasSupervisorVisitForLoggedUser ? " • inclui visita de supervisor" : ""}`
+                        ? `${count} visita(s) em ${format(day, "dd/MM/yyyy")}${hasSupervisorVisit ? " • inclui visita de supervisor" : ""}`
                         : undefined
                     }
                     className={[
@@ -2878,7 +2947,7 @@ export default function Visitas() {
                       <span
                         className={[
                           "absolute right-1.5 top-1.5 inline-flex h-5 w-5 items-center justify-center rounded-full border",
-                          hasSupervisorVisitForLoggedUser
+                          hasSupervisorVisit
                             ? "border-violet-400 bg-violet-100 text-violet-700"
                             : "border-orange-300 bg-orange-100 text-orange-600",
                         ].join(" ")}
@@ -2886,7 +2955,7 @@ export default function Visitas() {
                         <MapPin size={11} strokeWidth={2.5} />
                         <span className="sr-only">
                           {count} visita(s) no dia
-                          {hasSupervisorVisitForLoggedUser ? ", inclui supervisor" : ""}
+                          {hasSupervisorVisit ? ", inclui supervisor" : ""}
                         </span>
                       </span>
                     ) : null}

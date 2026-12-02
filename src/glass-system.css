@@ -4,11 +4,7 @@
   html body .rotas-login-v2,
   html body .rotas-dashboard-v2,
   html body .rotas-empresas-v2,
-  html body .rotas-fila-v2,
-  html body .rotas-kpi-v2,
-  html body .rotas-settings-v2,
-  html body .rotas-novidades-v2,
-  html body .rotas-logs-v2
+  html body .rotas-settings-v2
 ) {
   --glass-system-pane: rgba(255, 255, 255, .27);
   --glass-system-pane-raised: rgba(255, 255, 255, .36);
@@ -27,11 +23,7 @@ html.dark body :is(
   .rotas-login-v2,
   .rotas-dashboard-v2,
   .rotas-empresas-v2,
-  .rotas-fila-v2,
-  .rotas-kpi-v2,
-  .rotas-settings-v2,
-  .rotas-novidades-v2,
-  .rotas-logs-v2
+  .rotas-settings-v2
 ) {
   --glass-system-pane: rgba(11, 19, 25, .36);
   --glass-system-pane-raised: rgba(14, 23, 29, .46);
@@ -51,11 +43,7 @@ html.dark body :is(
   html body .rotas-login-v2 :is(.rotas-login-v2-intro, .rotas-login-v2-panel, .rotas-login-v2-note),
   html body .rotas-dashboard-v2 :is(.rotas-dashboard-v2-hero, .dashboard-card, .dashboard-card-soft, .glass-pane, .glass-pane-soft),
   html body .rotas-empresas-v2 :is(.rotas-empresas-v2-hero, .rotas-empresas-v2-form, .rotas-empresas-v2-toolbar, .rotas-empresas-v2-list),
-  html body .rotas-fila-v2 :is(.rotas-fila-v2-hero, .rotas-fila-v2-panel, .rotas-fila-v2-kpi, .rotas-fila-v2-results),
-  html body .rotas-kpi-v2 :is(.rotas-kpi-v2-hero, .rotas-kpi-v2-status, .rotas-kpi-v2-main, .rotas-kpi-v2-metric, .rotas-kpi-v2-chart),
-  html body .rotas-settings-v2 :is(.rotas-settings-v2-hero, .rotas-settings-v2-navigation, .rotas-settings-v2-section),
-  html body .rotas-novidades-v2 :is(.rotas-novidades-v2-hero, .rotas-novidades-v2-filters, .rotas-novidades-v2-pagination, .rotas-novidades-v2-article, .rotas-novidades-v2-empty),
-  html body .rotas-logs-v2 :is(.rotas-logs-v2-hero, .rotas-logs-v2-filters, .rotas-logs-v2-event)
+  html body .rotas-settings-v2 :is(.rotas-settings-v2-hero, .rotas-settings-v2-navigation, .rotas-settings-v2-section)
 ) {
   border-color: var(--glass-system-border) !important;
   background: linear-gradient(135deg, rgba(255, 255, 255, .17), rgba(255, 255, 255, .025) 58%), var(--glass-system-pane) !important;
@@ -68,11 +56,7 @@ html.dark body.dark :is(
   .rotas-login-v2 :is(.rotas-login-v2-intro, .rotas-login-v2-panel, .rotas-login-v2-note),
   .rotas-dashboard-v2 :is(.rotas-dashboard-v2-hero, .dashboard-card, .dashboard-card-soft, .glass-pane, .glass-pane-soft),
   .rotas-empresas-v2 :is(.rotas-empresas-v2-hero, .rotas-empresas-v2-form, .rotas-empresas-v2-toolbar, .rotas-empresas-v2-list),
-  .rotas-fila-v2 :is(.rotas-fila-v2-hero, .rotas-fila-v2-panel, .rotas-fila-v2-kpi, .rotas-fila-v2-results),
-  .rotas-kpi-v2 :is(.rotas-kpi-v2-hero, .rotas-kpi-v2-status, .rotas-kpi-v2-main, .rotas-kpi-v2-metric, .rotas-kpi-v2-chart),
-  .rotas-settings-v2 :is(.rotas-settings-v2-hero, .rotas-settings-v2-navigation, .rotas-settings-v2-section),
-  .rotas-novidades-v2 :is(.rotas-novidades-v2-hero, .rotas-novidades-v2-filters, .rotas-novidades-v2-pagination, .rotas-novidades-v2-article, .rotas-novidades-v2-empty),
-  .rotas-logs-v2 :is(.rotas-logs-v2-hero, .rotas-logs-v2-filters, .rotas-logs-v2-event)
+  .rotas-settings-v2 :is(.rotas-settings-v2-hero, .rotas-settings-v2-navigation, .rotas-settings-v2-section)
 ) {
   border-color: var(--glass-system-border) !important;
   background: linear-gradient(135deg, rgba(255, 255, 255, .17), rgba(255, 255, 255, .025) 58%), var(--glass-system-pane) !important;
@@ -85,10 +69,7 @@ html.dark body.dark :is(
 :is(
   html body .rotas-empresas-v2-drawer [data-empresas-drawer-content="true"],
   html body .rotas-empresas-v2-modal > div.relative,
-  html body .rotas-empresas-v2-portal > div.relative,
-  html body .rotas-kpi-v2-portal > .rotas-kpi-v2-dialog,
-  html body .rotas-fila-v2 :is(.rotas-fila-v2-modal > .rotas-fila-v2-dialog, .rotas-fila-v2-alerts > .rotas-fila-v2-dialog),
-  html body .rotas-novidades-v2 .rotas-novidades-v2-modal > .rotas-novidades-v2-dialog
+  html body .rotas-empresas-v2-portal > div.relative
 ) {
   background: linear-gradient(135deg, rgba(255, 255, 255, .18), rgba(255, 255, 255, .025) 58%), rgba(255, 255, 255, .38) !important;
   border-color: rgba(255, 255, 255, .60) !important;
@@ -99,10 +80,7 @@ html.dark body.dark :is(
 html.dark body.dark :is(
   .rotas-empresas-v2-drawer [data-empresas-drawer-content="true"],
   .rotas-empresas-v2-modal > div.relative,
-  .rotas-empresas-v2-portal > div.relative,
-  .rotas-kpi-v2-portal > .rotas-kpi-v2-dialog,
-  .rotas-fila-v2 :is(.rotas-fila-v2-modal > .rotas-fila-v2-dialog, .rotas-fila-v2-alerts > .rotas-fila-v2-dialog),
-  .rotas-novidades-v2 .rotas-novidades-v2-modal > .rotas-novidades-v2-dialog
+  .rotas-empresas-v2-portal > div.relative
 ) {
   background: linear-gradient(135deg, rgba(255, 255, 255, .12), rgba(255, 255, 255, .015) 58%), rgba(11, 19, 25, .78) !important;
   border-color: rgba(255, 255, 255, .19) !important;
@@ -113,11 +91,7 @@ html.dark body.dark :is(
   html body .rotas-login-v2 .rotas-login-v2-panel,
   html body .rotas-dashboard-v2 > .rotas-dashboard-v2-hero,
   html body .rotas-empresas-v2 > .rotas-empresas-v2-hero,
-  html body .rotas-fila-v2 > .rotas-fila-v2-hero,
-  html body .rotas-kpi-v2 > .rotas-kpi-v2-hero,
-  html body .rotas-settings-v2 > .rotas-settings-v2-hero,
-  html body .rotas-novidades-v2 > .rotas-novidades-v2-hero,
-  html body .rotas-logs-v2 > .rotas-logs-v2-hero
+  html body .rotas-settings-v2 > .rotas-settings-v2-hero
 ) {
   background: linear-gradient(135deg, rgba(255, 255, 255, .21), rgba(255, 255, 255, .035) 60%), var(--glass-system-pane-raised) !important;
   border-radius: 20px;
@@ -125,11 +99,7 @@ html.dark body.dark :is(
 
 /* Filas e cartões internos recebem uma camada mais discreta. */
 :is(
-  html body .rotas-dashboard-v2 :is(.dashboard-card-soft, .glass-pane-soft),
-  html body .rotas-fila-v2 .rotas-fila-v2-kpi,
-  html body .rotas-kpi-v2 :is(.rotas-kpi-v2-metric, .rotas-kpi-v2-chart),
-  html body .rotas-novidades-v2 :is(.rotas-novidades-v2-article, .rotas-novidades-v2-empty),
-  html body .rotas-logs-v2 .rotas-logs-v2-event
+  html body .rotas-dashboard-v2 :is(.dashboard-card-soft, .glass-pane-soft)
 ) {
   background: var(--glass-system-pane-soft) !important;
   box-shadow: inset 0 1px 0 var(--glass-system-highlight), 0 3px 18px var(--glass-system-shadow) !important;
@@ -140,11 +110,7 @@ html.dark body.dark :is(
   html body .rotas-login-v2 .rotas-login-v2-input,
   html body .rotas-dashboard-v2 :is(input, select),
   html body .rotas-empresas-v2 :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea),
-  html body .rotas-fila-v2 :is(input:not([type="checkbox"]), select, textarea),
-  html body .rotas-kpi-v2 :is(input, select, textarea),
-  html body .rotas-settings-v2 :is(input:not([type="checkbox"]):not([type="file"]), select, textarea),
-  html body .rotas-novidades-v2 :is(input, select, textarea),
-  html body .rotas-logs-v2 select
+  html body .rotas-settings-v2 :is(input:not([type="checkbox"]):not([type="file"]), select, textarea)
 ) {
   background: var(--glass-system-field) !important;
   border-color: var(--glass-system-border) !important;
@@ -155,11 +121,7 @@ html.dark body.dark :is(
   .rotas-login-v2 .rotas-login-v2-input,
   .rotas-dashboard-v2 :is(input, select),
   .rotas-empresas-v2 :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea),
-  .rotas-fila-v2 :is(input:not([type="checkbox"]), select, textarea),
-  .rotas-kpi-v2 :is(input, select, textarea),
-  .rotas-settings-v2 :is(input:not([type="checkbox"]):not([type="file"]), select, textarea),
-  .rotas-novidades-v2 :is(input, select, textarea),
-  .rotas-logs-v2 select
+  .rotas-settings-v2 :is(input:not([type="checkbox"]):not([type="file"]), select, textarea)
 ) {
   background: var(--glass-system-field) !important;
   border-color: var(--glass-system-border) !important;
@@ -181,31 +143,27 @@ html.dark body.dark :is(.rotas-sidebar-v2-desktop, .rotas-sidebar-v2-mobile-bar,
 }
 
 @media (prefers-reduced-transparency: reduce) {
-  :is(html body .rotas-login-v2, html body .rotas-dashboard-v2, html body .rotas-empresas-v2, html body .rotas-fila-v2,
-      html body .rotas-kpi-v2, html body .rotas-settings-v2, html body .rotas-novidades-v2, html body .rotas-logs-v2) {
+  :is(html body .rotas-login-v2, html body .rotas-dashboard-v2, html body .rotas-empresas-v2,
+      html body .rotas-settings-v2) {
     --glass-system-pane: rgba(255, 255, 255, .92);
     --glass-system-pane-raised: rgba(255, 255, 255, .96);
     --glass-system-pane-soft: rgba(255, 255, 255, .86);
     --glass-system-field: rgba(255, 255, 255, .98);
   }
-  html.dark body :is(.rotas-login-v2, .rotas-dashboard-v2, .rotas-empresas-v2, .rotas-fila-v2,
-                     .rotas-kpi-v2, .rotas-settings-v2, .rotas-novidades-v2, .rotas-logs-v2) {
+  html.dark body :is(.rotas-login-v2, .rotas-dashboard-v2, .rotas-empresas-v2,
+                     .rotas-settings-v2) {
     --glass-system-pane: rgba(15, 23, 29, .96);
     --glass-system-pane-raised: rgba(15, 23, 29, .98);
     --glass-system-pane-soft: rgba(15, 23, 29, .92);
     --glass-system-field: rgba(8, 16, 22, .98);
   }
-  :is(html body .rotas-login-v2, html body .rotas-dashboard-v2, html body .rotas-empresas-v2, html body .rotas-fila-v2,
-      html body .rotas-kpi-v2, html body .rotas-settings-v2, html body .rotas-novidades-v2, html body .rotas-logs-v2,
+  :is(html body .rotas-login-v2, html body .rotas-dashboard-v2, html body .rotas-empresas-v2,
+      html body .rotas-settings-v2,
       html body .rotas-sidebar-v2-desktop, html body .rotas-sidebar-v2-mobile-bar, html body .rotas-sidebar-v2-drawer) :is(
         .rotas-login-v2-intro, .rotas-login-v2-panel, .rotas-login-v2-note,
         .rotas-dashboard-v2-hero, .dashboard-card, .dashboard-card-soft, .glass-pane, .glass-pane-soft,
         .rotas-empresas-v2-hero, .rotas-empresas-v2-form, .rotas-empresas-v2-toolbar, .rotas-empresas-v2-list,
-        .rotas-fila-v2-hero, .rotas-fila-v2-panel, .rotas-fila-v2-kpi, .rotas-fila-v2-results,
-        .rotas-kpi-v2-hero, .rotas-kpi-v2-status, .rotas-kpi-v2-main, .rotas-kpi-v2-metric, .rotas-kpi-v2-chart,
-        .rotas-settings-v2-hero, .rotas-settings-v2-navigation, .rotas-settings-v2-section,
-        .rotas-novidades-v2-hero, .rotas-novidades-v2-filters, .rotas-novidades-v2-pagination, .rotas-novidades-v2-article, .rotas-novidades-v2-empty,
-        .rotas-logs-v2-hero, .rotas-logs-v2-filters, .rotas-logs-v2-event
+        .rotas-settings-v2-hero, .rotas-settings-v2-navigation, .rotas-settings-v2-section
       ) {
     -webkit-backdrop-filter: none !important;
     backdrop-filter: none !important;
@@ -213,15 +171,15 @@ html.dark body.dark :is(.rotas-sidebar-v2-desktop, .rotas-sidebar-v2-mobile-bar,
 }
 
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  :is(html body .rotas-login-v2, html body .rotas-dashboard-v2, html body .rotas-empresas-v2, html body .rotas-fila-v2,
-      html body .rotas-kpi-v2, html body .rotas-settings-v2, html body .rotas-novidades-v2, html body .rotas-logs-v2) {
+  :is(html body .rotas-login-v2, html body .rotas-dashboard-v2, html body .rotas-empresas-v2,
+      html body .rotas-settings-v2) {
     --glass-system-pane: rgba(255, 255, 255, .90);
     --glass-system-pane-raised: rgba(255, 255, 255, .95);
     --glass-system-pane-soft: rgba(255, 255, 255, .84);
     --glass-system-field: rgba(255, 255, 255, .97);
   }
-  html.dark body :is(.rotas-login-v2, .rotas-dashboard-v2, .rotas-empresas-v2, .rotas-fila-v2,
-                     .rotas-kpi-v2, .rotas-settings-v2, .rotas-novidades-v2, .rotas-logs-v2) {
+  html.dark body :is(.rotas-login-v2, .rotas-dashboard-v2, .rotas-empresas-v2,
+                     .rotas-settings-v2) {
     --glass-system-pane: rgba(15, 23, 29, .94);
     --glass-system-pane-raised: rgba(15, 23, 29, .97);
     --glass-system-pane-soft: rgba(15, 23, 29, .90);

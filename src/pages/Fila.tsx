@@ -235,8 +235,8 @@ export default function Fila() {
     <div className="rotas-fila-v2 space-y-4 md:space-y-5">
       <header className="rotas-fila-v2-hero rounded-3xl border border-sea/15 bg-white/95 p-3 shadow-card sm:p-4 md:p-5">
         <span className="rotas-fila-v2-eyebrow">ODONTOART · CONTROLE DE LIBERACOES</span>
-        <h2 className="mt-1 font-display text-2xl text-ink">Fila</h2>
-        <p className="mt-2 max-w-3xl text-sm text-ink/70">
+        <h2 className="rotas-fila-v2-title mt-1 font-display text-2xl text-ink">Fila</h2>
+        <p className="rotas-fila-v2-description mt-2 max-w-3xl text-sm text-ink/70">
           Controle de carencia e liberacao de novas empresas para o modulo de rotas.
         </p>
       </header>

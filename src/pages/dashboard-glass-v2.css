@@ -1,260 +1,263 @@
-/* Rotas / Agenda+ — Dashboard Glass V2
-   Isolado pela classe .rotas-dashboard-v2: nenhum outro módulo herda estes efeitos.
-   Evitar reutilizar estas regras em Layout, Agenda ou telas de autenticação. */
-
 .rotas-dashboard-v2 {
-  --rv2-pane: rgba(244, 255, 250, .49);
-  --rv2-pane-strong: rgba(251, 255, 253, .63);
-  --rv2-pane-inset: rgba(246, 255, 251, .37);
-  --rv2-border: rgba(255, 255, 255, .84);
-  --rv2-highlight: rgba(255, 255, 255, .92);
-  --rv2-shadow: rgba(18, 80, 72, .15);
-  --rv2-ring: rgba(20, 179, 139, .22);
-  --rv2-control: rgba(251, 255, 253, .71);
+  --rv2-pane: rgba(255, 255, 255, .76);
+  --rv2-pane-raised: rgba(255, 255, 255, .88);
+  --rv2-pane-soft: rgba(247, 251, 249, .68);
+  --rv2-border: rgba(32, 78, 60, .13);
+  --rv2-border-strong: rgba(32, 78, 60, .22);
+  --rv2-highlight: rgba(255, 255, 255, .68);
+  --rv2-shadow: 0 12px 32px -25px rgba(22, 54, 41, .38);
+  --rv2-ring: rgba(8, 127, 91, .15);
+  --rv2-control: rgba(255, 255, 255, .88);
+  display: grid;
+  gap: 20px;
+  min-width: 0;
   position: relative;
   isolation: isolate;
-  min-width: 0;
-  padding: clamp(12px, 2.2vw, 28px);
-  border-radius: 28px;
-  background:
-    radial-gradient(ellipse 45% 24% at 3% 3%, rgba(55, 224, 175, .56), transparent 85%),
-    radial-gradient(ellipse 41% 24% at 100% 10%, rgba(88, 181, 226, .41), transparent 85%),
-    radial-gradient(ellipse 54% 34% at 45% 56%, rgba(123, 223, 190, .29), transparent 86%),
-    linear-gradient(145deg, #c9ebdf 0%, #dcebf1 45%, #d9f2e5 100%);
-  border: 1px solid rgba(255, 255, 255, .66);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .8), 0 24px 65px rgba(8, 62, 54, .09);
+  color: rgb(var(--theme-text));
+  text-transform: none;
 }
 
-.dark .rotas-dashboard-v2 {
-  --rv2-pane: rgba(8, 34, 39, .30);
-  --rv2-pane-strong: rgba(10, 39, 45, .42);
-  --rv2-pane-inset: rgba(13, 47, 53, .34);
-  --rv2-border: rgba(200, 255, 238, .29);
-  --rv2-highlight: rgba(255, 255, 255, .32);
-  --rv2-shadow: rgba(0, 0, 0, .35);
-  --rv2-ring: rgba(60, 242, 181, .18);
-  --rv2-control: rgba(9, 34, 41, .54);
-  background:
-    radial-gradient(ellipse 48% 26% at 0% 0%, rgba(15, 199, 147, .38), transparent 83%),
-    radial-gradient(ellipse 44% 24% at 100% 13%, rgba(21, 139, 190, .39), transparent 85%),
-    radial-gradient(ellipse 56% 28% at 50% 55%, rgba(12, 137, 113, .27), transparent 89%),
-    linear-gradient(135deg, #061720 0%, #102b33 52%, #061b21 100%);
-  border-color: rgba(204, 255, 241, .18);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .15), 0 25px 68px rgba(0, 0, 0, .26);
-}
-
-/* Halos ficam atras dos cards; pointer-events impede bloqueio de interacoes. */
 .rotas-dashboard-v2::before {
   content: "";
   position: absolute;
   z-index: -1;
+  inset: -24px -18px auto;
+  height: 260px;
   pointer-events: none;
-  inset: 0;
-  border-radius: inherit;
   background:
-    radial-gradient(circle 215px at 9% 10%, rgba(30, 229, 164, .25), transparent 79%),
-    radial-gradient(circle 275px at 91% 32%, rgba(47, 176, 246, .21), transparent 80%);
+    radial-gradient(ellipse 48% 100% at 5% 0%, rgba(45, 166, 119, .10), transparent 80%),
+    radial-gradient(ellipse 42% 96% at 96% 0%, rgba(90, 151, 174, .08), transparent 82%);
 }
 
-.rotas-dashboard-v2 .rotas-dashboard-v2-eyebrow {
+.dark .rotas-dashboard-v2 {
+  --rv2-pane: rgba(22, 33, 36, .78);
+  --rv2-pane-raised: rgba(20, 31, 34, .91);
+  --rv2-pane-soft: rgba(28, 43, 44, .72);
+  --rv2-border: rgba(220, 241, 231, .12);
+  --rv2-border-strong: rgba(220, 241, 231, .20);
+  --rv2-highlight: rgba(255, 255, 255, .09);
+  --rv2-shadow: 0 14px 36px -24px rgba(0, 0, 0, .65);
+  --rv2-ring: rgba(65, 210, 160, .16);
+  --rv2-control: rgba(13, 24, 27, .78);
+}
+
+.rotas-dashboard-v2 :is(button, input, select, label) { text-transform: none; }
+
+.rotas-dashboard-v2-hero {
+  padding: 22px 24px !important;
+  border: 1px solid var(--rv2-border) !important;
+  border-radius: 20px !important;
+  background:
+    linear-gradient(135deg, rgba(255, 255, 255, .28), transparent 48%),
+    var(--rv2-pane-raised) !important;
+  box-shadow: inset 0 1px 0 var(--rv2-highlight), var(--rv2-shadow) !important;
+  -webkit-backdrop-filter: blur(14px) saturate(112%) !important;
+  backdrop-filter: blur(14px) saturate(112%) !important;
+}
+
+.dark .rotas-dashboard-v2-hero {
+  background:
+    linear-gradient(135deg, rgba(255, 255, 255, .07), transparent 50%),
+    var(--rv2-pane-raised) !important;
+}
+
+.rotas-dashboard-v2-heading-row > div:first-child { min-width: min(100%, 300px); }
+
+.rotas-dashboard-v2-eyebrow {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  margin-bottom: 9px;
-  padding: 6px 11px;
-  border-radius: 100px;
-  background: rgba(5, 150, 105, .12);
-  border: 1px solid rgba(55, 225, 171, .35);
-  color: #11664f;
+  gap: 7px;
+  margin: 0 0 9px;
+  color: #087f5b;
   font-size: 10px;
-  font-weight: 800;
-  letter-spacing: .14em;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .6);
+  font-weight: 700;
+  letter-spacing: .12em;
 }
 
-.dark .rotas-dashboard-v2 .rotas-dashboard-v2-eyebrow {
-  background: rgba(37, 203, 151, .15);
-  color: #a9ffe0;
-  border-color: rgba(150, 255, 217, .28);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .15), 0 0 22px rgba(10, 210, 145, .09);
+.dark .rotas-dashboard-v2-eyebrow { color: #70dcb4; }
+
+.rotas-dashboard-v2-title {
+  margin: 0 !important;
+  font-size: clamp(26px, 3vw, 32px) !important;
+  font-weight: 580;
+  letter-spacing: -.045em;
+  line-height: 1.12;
 }
 
-/* 3 camadas materiais: hero elevado, paineis, elementos internos */
-.rotas-dashboard-v2 > .rotas-dashboard-v2-hero,
-.rotas-dashboard-v2 :is(.dashboard-card, .dashboard-card-soft, .glass-pane, .glass-pane-soft) {
-  position: relative;
-  border: 1px solid var(--rv2-border);
-  background:
-    linear-gradient(130deg, rgba(255, 255, 255, .29), rgba(255, 255, 255, .025) 39%, rgba(255, 255, 255, .11) 100%),
-    var(--rv2-pane);
-  box-shadow:
-    inset 0 1px 0 var(--rv2-highlight),
-    inset 0 -1px 0 rgba(255, 255, 255, .11),
-    0 14px 39px var(--rv2-shadow),
-    0 2px 7px rgba(0, 0, 0, .07);
-  -webkit-backdrop-filter: blur(36px) saturate(185%);
-  backdrop-filter: blur(36px) saturate(185%);
+.rotas-dashboard-v2-description {
+  max-width: 66ch;
+  margin-top: 8px !important;
+  color: rgb(var(--theme-text-secondary) / .90) !important;
+  font-size: 13px;
+  line-height: 1.6;
 }
 
-.rotas-dashboard-v2 > .rotas-dashboard-v2-hero {
-  background:
-    radial-gradient(ellipse at 4% -20%, rgba(64, 246, 185, .19), transparent 53%),
-    linear-gradient(128deg, rgba(255, 255, 255, .35), rgba(255, 255, 255, .04) 52%, rgba(255, 255, 255, .12)),
-    var(--rv2-pane-strong) !important;
-  border-radius: 23px;
-  box-shadow:
-    inset 0 1px 0 var(--rv2-highlight),
-    inset 0 -1px 0 rgba(255, 255, 255, .15),
-    0 18px 48px var(--rv2-shadow),
-    0 0 32px var(--rv2-ring);
-  -webkit-backdrop-filter: blur(42px) saturate(190%);
-  backdrop-filter: blur(42px) saturate(190%);
+.rotas-dashboard-v2-filters {
+  align-items: end;
+  gap: 10px !important;
 }
 
-.rotas-dashboard-v2 :is(.dashboard-card-soft, .glass-pane-soft) {
-  background:
-    linear-gradient(135deg, rgba(255, 255, 255, .16), transparent 64%),
-    var(--rv2-pane-inset);
-  -webkit-backdrop-filter: blur(27px) saturate(165%);
-  backdrop-filter: blur(27px) saturate(165%);
+.rotas-dashboard-v2-filters label {
+  display: grid;
+  gap: 6px;
+  min-width: 132px !important;
+  color: rgb(var(--theme-text-secondary)) !important;
+  font-size: 11px !important;
+  font-weight: 600 !important;
 }
 
-/* Superficies legadas sem classe semantica de card, presentes na aba Geral. */
-.rotas-dashboard-v2 :is(section, article, div).rounded-2xl:is(
-  [class~="bg-white/90"],
-  [class~="bg-white/95"],
-  [class~="bg-sand/40"],
-  [class~="bg-sand/30"]
-) {
-  background:
-    linear-gradient(135deg, rgba(255, 255, 255, .22), rgba(255, 255, 255, .025) 65%),
-    var(--rv2-pane) !important;
-  border-color: var(--rv2-border) !important;
-  box-shadow:
-    inset 0 1px 0 var(--rv2-highlight),
-    0 12px 34px var(--rv2-shadow);
-  -webkit-backdrop-filter: blur(32px) saturate(180%);
-  backdrop-filter: blur(32px) saturate(180%);
-}
-
-/* Indicadores e tabs: vidro elevado, resposta fisica no hover. */
-.rotas-dashboard-v2 button.dashboard-card,
-.rotas-dashboard-v2 > header button {
-  transition: transform .18s ease, box-shadow .18s ease, border-color .18s ease;
-}
-
-.rotas-dashboard-v2 button.dashboard-card:hover {
-  transform: translateY(-3px);
-  border-color: rgba(63, 232, 174, .65);
-  box-shadow:
-    inset 0 1px 0 var(--rv2-highlight),
-    0 20px 46px var(--rv2-shadow),
-    0 0 29px var(--rv2-ring);
-}
-
-.rotas-dashboard-v2 > header button {
+.rotas-dashboard-v2 :is(input, select) {
+  min-height: 38px;
+  border: 1px solid var(--rv2-border) !important;
+  border-radius: 10px !important;
+  color: rgb(var(--theme-text)) !important;
   background: var(--rv2-control) !important;
-  border-color: var(--rv2-border) !important;
-  box-shadow: inset 0 1px 0 var(--rv2-highlight), 0 4px 13px var(--rv2-shadow);
-  -webkit-backdrop-filter: blur(25px) saturate(180%);
-  backdrop-filter: blur(25px) saturate(180%);
+  box-shadow: inset 0 1px 0 var(--rv2-highlight) !important;
+  -webkit-backdrop-filter: blur(8px) saturate(108%);
+  backdrop-filter: blur(8px) saturate(108%);
 }
 
-.rotas-dashboard-v2 > header button[class~="bg-sea/10"] {
-  background: rgba(31, 194, 144, .22) !important;
-  border-color: rgba(43, 216, 157, .72) !important;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .37), 0 0 19px var(--rv2-ring);
-}
-
-.rotas-dashboard-v2 > header :is(input, select) {
-  background: var(--rv2-control) !important;
-  color: rgb(var(--theme-text));
-  border-color: var(--rv2-border) !important;
-  box-shadow: inset 0 1px 0 var(--rv2-highlight), 0 5px 17px var(--rv2-shadow);
-  -webkit-backdrop-filter: blur(22px) saturate(170%);
-  backdrop-filter: blur(22px) saturate(170%);
-}
-
-.rotas-dashboard-v2 :is(input, select, button):focus-visible {
+.rotas-dashboard-v2 :is(input, select):focus-visible,
+.rotas-dashboard-v2 :is(button, a):focus-visible {
   outline: 2px solid rgb(var(--theme-accent-action));
-  outline-offset: 3px;
+  outline-offset: 2px;
 }
 
-.rotas-dashboard-v2 select option {
-  background: rgb(var(--theme-surface-strong));
+.rotas-dashboard-v2 :is(input, select) option {
   color: rgb(var(--theme-text));
+  background: rgb(var(--theme-surface-strong));
 }
 
-/* Leituras densas continuam com opacidade maior: tabela e graficos nao devem
-   virar vidro transparente ao ponto de perder contraste. */
-.rotas-dashboard-v2 :is(table, thead, tbody) {
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-}
-
-.rotas-dashboard-v2 .rounded-full[class~="bg-white"],
-.rotas-dashboard-v2 button.rounded-full[class~="bg-white"] {
+.rotas-dashboard-v2-filters button {
+  min-height: 38px;
+  padding-inline: 13px !important;
+  border: 1px solid var(--rv2-border) !important;
+  border-radius: 10px !important;
+  color: rgb(var(--theme-text-secondary)) !important;
   background: var(--rv2-control) !important;
-  border-color: var(--rv2-border) !important;
-  -webkit-backdrop-filter: blur(22px);
-  backdrop-filter: blur(22px);
+  box-shadow: inset 0 1px 0 var(--rv2-highlight);
 }
 
-/* DashboardModal usa createPortal(document.body). :has() limita o vidro
-   aos dialogos abertos enquanto o Dashboard esta montado, sem modificar
-   o componente compartilhado por outros modulos. */
+.rotas-dashboard-v2-filters button:not(:disabled) {
+  border-color: rgba(8, 127, 91, .28) !important;
+  color: #087f5b !important;
+  background: rgba(8, 127, 91, .08) !important;
+}
+
+.dark .rotas-dashboard-v2-filters button:not(:disabled) { color: #8de3c2 !important; background: rgba(40, 189, 137, .12) !important; }
+
+.rotas-dashboard-v2-tabs {
+  align-items: center;
+  gap: 4px !important;
+  width: fit-content;
+  max-width: 100%;
+  padding: 4px;
+  border: 1px solid var(--rv2-border);
+  border-radius: 13px;
+  background: var(--rv2-pane-soft);
+}
+
+.rotas-dashboard-v2-tab {
+  min-height: 34px;
+  padding: 0 13px !important;
+  border: 1px solid transparent !important;
+  border-radius: 9px !important;
+  color: rgb(var(--theme-text-secondary)) !important;
+  font-size: 12px !important;
+  font-weight: 600 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+.rotas-dashboard-v2-tab:hover { color: rgb(var(--theme-text)) !important; background: rgb(var(--theme-text) / .045) !important; }
+.rotas-dashboard-v2-tab.is-active { border-color: rgba(8, 127, 91, .13) !important; color: #087f5b !important; background: rgb(var(--theme-surface-strong) / .88) !important; box-shadow: 0 2px 8px rgba(18, 55, 39, .08) !important; }
+.dark .rotas-dashboard-v2-tab.is-active { border-color: rgba(82, 216, 166, .18) !important; color: #8ce3c2 !important; background: rgba(43, 69, 63, .82) !important; }
+
+.rotas-dashboard-v2-data-badge,
+.rotas-dashboard-v2-export {
+  min-height: 31px;
+  border-color: transparent !important;
+  border-radius: 9px !important;
+  color: rgb(var(--theme-text-muted)) !important;
+  font-size: 11px !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+.rotas-dashboard-v2-export { margin-left: auto; color: #087f5b !important; }
+.dark .rotas-dashboard-v2-export { color: #8ce3c2 !important; }
+.rotas-dashboard-v2-export:hover { background: rgba(8, 127, 91, .07) !important; }
+.rotas-dashboard-v2-export-error { color: #b4232f !important; }
+
+.rotas-dashboard-v2 .dashboard-card,
+.rotas-dashboard-v2 .glass-pane {
+  position: relative;
+  border: 1px solid var(--rv2-border) !important;
+  border-radius: 16px !important;
+  background:
+    linear-gradient(135deg, rgba(255, 255, 255, .20), transparent 58%),
+    var(--rv2-pane) !important;
+  box-shadow: inset 0 1px 0 var(--rv2-highlight), var(--rv2-shadow) !important;
+  -webkit-backdrop-filter: blur(10px) saturate(110%);
+  backdrop-filter: blur(10px) saturate(110%);
+}
+
+.dark .rotas-dashboard-v2 .dashboard-card,
+.dark .rotas-dashboard-v2 .glass-pane { background: linear-gradient(135deg, rgba(255, 255, 255, .045), transparent 58%), var(--rv2-pane) !important; }
+
+.rotas-dashboard-v2 .dashboard-card-soft,
+.rotas-dashboard-v2 .glass-pane-soft,
+.rotas-dashboard-v2 :is(section, article, div).rounded-2xl:is([class~="bg-white/90"], [class~="bg-white/95"], [class~="bg-sand/40"], [class~="bg-sand/30"]) {
+  border: 1px solid var(--rv2-border) !important;
+  border-radius: 13px !important;
+  background: var(--rv2-pane-soft) !important;
+  box-shadow: inset 0 1px 0 var(--rv2-highlight) !important;
+  -webkit-backdrop-filter: blur(7px) saturate(106%);
+  backdrop-filter: blur(7px) saturate(106%);
+}
+
+.rotas-dashboard-v2 button.dashboard-card { text-align: left; transition: border-color 150ms ease, box-shadow 150ms ease, transform 150ms ease; }
+.rotas-dashboard-v2 button.dashboard-card:hover { transform: translateY(-1px); border-color: var(--rv2-border-strong) !important; box-shadow: inset 0 1px 0 var(--rv2-highlight), 0 10px 22px -18px rgba(8, 72, 50, .36) !important; }
+
+.rotas-dashboard-v2 :is(table, thead, tbody) { -webkit-backdrop-filter: none; backdrop-filter: none; }
+.rotas-dashboard-v2 table { color: rgb(var(--theme-text-secondary)); }
+.rotas-dashboard-v2 thead { background: rgb(var(--theme-text) / .035) !important; }
+.rotas-dashboard-v2 tr + tr { border-color: var(--rv2-border) !important; }
+.rotas-dashboard-v2 .rounded-full[class~="bg-white"],
+.rotas-dashboard-v2 button.rounded-full[class~="bg-white"] { border-color: var(--rv2-border) !important; background: var(--rv2-control) !important; }
+
+.rotas-dashboard-v2 .dashboard-status-danger,
+.rotas-dashboard-v2 .dashboard-status-warning {
+  border-radius: 12px !important;
+  box-shadow: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
 @supports selector(body:has(.rotas-dashboard-v2)) {
   body:has(.rotas-dashboard-v2) > [role="dialog"] {
-    background: rgba(5, 25, 31, .43) !important;
-    -webkit-backdrop-filter: blur(13px) saturate(145%);
-    backdrop-filter: blur(13px) saturate(145%);
+    background: rgba(9, 24, 20, .34) !important;
+    -webkit-backdrop-filter: blur(8px) saturate(108%);
+    backdrop-filter: blur(8px) saturate(108%);
   }
 
   body:has(.rotas-dashboard-v2) > [role="dialog"] > div {
-    background:
-      linear-gradient(130deg, rgba(255, 255, 255, .30), rgba(255, 255, 255, .04) 52%),
-      rgba(238, 255, 249, .78) !important;
-    border: 1px solid rgba(255, 255, 255, .81) !important;
-    box-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, .97),
-      0 28px 75px rgba(0, 30, 27, .24),
-      0 0 34px rgba(23, 216, 155, .10);
-    -webkit-backdrop-filter: blur(45px) saturate(190%);
-    backdrop-filter: blur(45px) saturate(190%);
-  }
-
-  .dark body:has(.rotas-dashboard-v2) > [role="dialog"] > div {
-    background:
-      linear-gradient(130deg, rgba(255, 255, 255, .16), rgba(255, 255, 255, .015) 57%),
-      rgba(8, 32, 39, .82) !important;
-    border-color: rgba(194, 255, 234, .34) !important;
-    box-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, .30),
-      0 32px 82px rgba(0, 0, 0, .51),
-      0 0 40px rgba(15, 222, 162, .12);
+    border: 1px solid rgb(var(--theme-border) / .68) !important;
+    border-radius: 20px !important;
+    background: rgb(var(--theme-surface-strong) / .92) !important;
+    box-shadow: inset 0 1px 0 var(--rv2-highlight), 0 24px 58px rgba(13, 38, 28, .2);
+    -webkit-backdrop-filter: blur(16px) saturate(112%);
+    backdrop-filter: blur(16px) saturate(112%);
   }
 }
 
-/* Fallback para navegadores sem backdrop-filter e preferencia por transparencia reduzida. */
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .rotas-dashboard-v2 {
-    --rv2-pane: rgb(var(--theme-surface-strong) / .94);
-    --rv2-pane-strong: rgb(var(--theme-surface-strong) / .98);
-    --rv2-control: rgb(var(--theme-surface-strong) / .96);
-  }
+  .rotas-dashboard-v2 { --rv2-pane: rgb(var(--theme-surface-strong) / .96); --rv2-pane-raised: rgb(var(--theme-surface-strong) / .98); --rv2-pane-soft: rgb(var(--theme-surface-soft) / .94); --rv2-control: rgb(var(--theme-surface-strong) / .98); }
 }
 
 @media (prefers-reduced-transparency: reduce) {
-  .rotas-dashboard-v2 {
-    --rv2-pane: rgb(var(--theme-surface-strong) / .94);
-    --rv2-pane-strong: rgb(var(--theme-surface-strong) / .98);
-    --rv2-control: rgb(var(--theme-surface-strong) / .96);
-  }
-  .rotas-dashboard-v2 :is(.dashboard-card, .dashboard-card-soft, .glass-pane, .glass-pane-soft),
-  .rotas-dashboard-v2 > .rotas-dashboard-v2-hero {
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-  }
+  .rotas-dashboard-v2 { --rv2-pane: rgb(var(--theme-surface-strong) / .96); --rv2-pane-raised: rgb(var(--theme-surface-strong) / .98); --rv2-pane-soft: rgb(var(--theme-surface-soft) / .94); --rv2-control: rgb(var(--theme-surface-strong) / .98); }
+  .rotas-dashboard-v2 :is(.rotas-dashboard-v2-hero, .dashboard-card, .dashboard-card-soft, .glass-pane, .glass-pane-soft) { -webkit-backdrop-filter: none; backdrop-filter: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -263,23 +266,33 @@
   .rotas-dashboard-v2 button.dashboard-card:hover { transform: none; }
 }
 
-@media (max-width: 640px) {
-  .rotas-dashboard-v2 { padding: 11px; border-radius: 18px; }
-  .rotas-dashboard-v2 > .rotas-dashboard-v2-hero { border-radius: 18px; }
+@media (max-width: 900px) {
+  .rotas-dashboard-v2-hero { padding: 18px !important; }
+  .rotas-dashboard-v2-heading-row { align-items: stretch !important; }
+  .rotas-dashboard-v2-filters { width: 100%; }
+  .rotas-dashboard-v2-filters label { flex: 1 1 135px; }
+  .rotas-dashboard-v2-filters label select,
+  .rotas-dashboard-v2-filters label input { width: 100%; }
+  .rotas-dashboard-v2-tabs { width: 100%; flex-wrap: wrap; }
+  .rotas-dashboard-v2-export { margin-left: 0; }
 }
 
-/* Impressao/relatorios: sem vidro, halos ou fundo escuro. */
+@media (max-width: 560px) {
+  .rotas-dashboard-v2 { gap: 15px; }
+  .rotas-dashboard-v2-hero { padding: 16px !important; border-radius: 16px !important; }
+  .rotas-dashboard-v2-title { font-size: 26px !important; }
+  .rotas-dashboard-v2-description { font-size: 12px; }
+  .rotas-dashboard-v2-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .rotas-dashboard-v2-tab { justify-content: center; }
+  .rotas-dashboard-v2-data-badge,
+  .rotas-dashboard-v2-export { justify-content: center; }
+}
+
 @media print {
-  .rotas-dashboard-v2,
-  .dark .rotas-dashboard-v2 {
-    background: #fff !important;
-    border: 0 !important;
-    box-shadow: none !important;
-  }
-  .rotas-dashboard-v2::before,
-  .rotas-dashboard-v2::after { display: none !important; }
-  .rotas-dashboard-v2 :is(.dashboard-card, .dashboard-card-soft, .glass-pane, .glass-pane-soft),
-  .rotas-dashboard-v2 > .rotas-dashboard-v2-hero {
+  .rotas-dashboard-v2::before { display: none; }
+  .rotas-dashboard-v2-hero,
+  .rotas-dashboard-v2 :is(.dashboard-card, .dashboard-card-soft, .glass-pane, .glass-pane-soft) {
+    border-color: #ddd !important;
     background: #fff !important;
     box-shadow: none !important;
     -webkit-backdrop-filter: none !important;

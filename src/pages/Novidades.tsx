@@ -223,8 +223,8 @@ export default function Novidades() {
       <header className="rotas-novidades-v2-hero flex flex-wrap items-start justify-between gap-3">
         <div>
           <span className="rotas-novidades-v2-eyebrow">ODONTOART · ATUALIZAÇÕES DO SISTEMA</span>
-          <h2 className="font-display text-2xl text-ink">Novidades</h2>
-          <p className="mt-2 text-sm text-ink/60">Confira as últimas melhorias, atualizações e avisos do Sistema de Rotas.</p>
+          <h2 className="rotas-novidades-v2-title font-display text-2xl text-ink">Novidades</h2>
+          <p className="rotas-novidades-v2-description mt-2 text-sm text-ink/60">Confira as últimas melhorias, atualizações e avisos do Sistema de Rotas.</p>
         </div>
           {canManage ? (
             <button

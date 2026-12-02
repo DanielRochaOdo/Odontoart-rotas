@@ -3208,32 +3208,34 @@ export default function Clientes() {
   }
 
   return (
-    <div className="rotas-empresas-v2 space-y-4 md:space-y-6">
-      <header className="rotas-empresas-v2-hero flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <span className="rotas-empresas-v2-eyebrow">ODONTOART · CARTEIRA DE EMPRESAS</span>
-          <h2 className="font-display text-2xl text-ink">Empresas</h2>
-          <p className="mt-2 text-sm text-ink/60">
-            Gestao de empresas cadastradas e historico de visitas.
-          </p>
-        </div>
-        {canUseLocalResetTool && (
-          <div className="inline-flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => void handleLocalTechnicalReset()}
-              disabled={localResetLoading}
-              title="Reset tecnico local deste dispositivo"
-              aria-label="Reset tecnico local deste dispositivo"
-              className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-sea/30 bg-white text-ink/70 hover:border-sea hover:text-sea disabled:opacity-50"
-            >
-              {localResetLoading ? <LoaderCircle size={16} className="animate-spin" /> : <BrushCleaning size={16} />}
-            </button>
-            <span className="rounded-md border border-yellow-400 bg-yellow-100 px-2 py-1 text-xs font-semibold text-red-700 dark:border-yellow-300 dark:bg-yellow-200 dark:text-red-800">
-              se a busca pelo codigo falhar, clique aqui
-            </span>
+    <div className="rotas-empresas-v2">
+      <header className="rotas-empresas-v2-hero rounded-2xl border border-sea/15 bg-white/90 p-4 md:p-5">
+        <div className="rotas-empresas-v2-heading-row flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <span className="rotas-empresas-v2-eyebrow"><Building2 size={13} aria-hidden="true" /> ODONTOART · CARTEIRA DE EMPRESAS</span>
+            <h2 className="rotas-empresas-v2-title font-display text-2xl text-ink">Empresas</h2>
+            <p className="rotas-empresas-v2-description">
+              Gestao de empresas cadastradas e historico de visitas.
+            </p>
           </div>
-        )}
+          {canUseLocalResetTool && (
+            <div className="inline-flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void handleLocalTechnicalReset()}
+                disabled={localResetLoading}
+                title="Reset tecnico local deste dispositivo"
+                aria-label="Reset tecnico local deste dispositivo"
+                className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-sea/30 bg-white text-ink/70 hover:border-sea hover:text-sea disabled:opacity-50"
+              >
+                {localResetLoading ? <LoaderCircle size={16} className="animate-spin" /> : <BrushCleaning size={16} />}
+              </button>
+              <span className="rounded-md border border-yellow-400 bg-yellow-100 px-2 py-1 text-xs font-semibold text-red-700 dark:border-yellow-300 dark:bg-yellow-200 dark:text-red-800">
+                se a busca pelo codigo falhar, clique aqui
+              </span>
+            </div>
+          )}
+        </div>
       </header>
 
       {error && (
@@ -3247,6 +3249,10 @@ export default function Clientes() {
           onSubmit={handleCreate}
           className="rotas-empresas-v2-form grid gap-3 rounded-2xl border border-sea/20 bg-sand/30 p-3 md:grid-cols-6 md:p-4"
         >
+          <div className="rotas-empresas-v2-form-heading md:col-span-6">
+            <h3 className="font-display text-base text-ink">Adicionar empresa</h3>
+            <p className="mt-1 text-xs text-ink/60">Preencha os dados cadastrais e de contato.</p>
+          </div>
           <label className="min-w-0 flex w-full flex-col gap-1 text-xs font-semibold text-ink/70 md:col-span-1">
             Codigo
             <div className="min-w-0 flex items-end gap-1">

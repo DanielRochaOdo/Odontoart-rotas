@@ -1579,18 +1579,18 @@ function DashboardEstrategicoForUser() {
   const showBlockingLoader = loading && !hasLoadedOnce && tab !== "visao";
 
   return (
-    <div className="rotas-dashboard-v2 space-y-5 md:space-y-6">
+    <div className="rotas-dashboard-v2">
       <header className="rotas-dashboard-v2-hero rounded-2xl border border-sea/15 bg-white/90 p-4 md:p-5">
-        <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="rotas-dashboard-v2-heading-row flex flex-wrap items-start justify-between gap-4">
           <div>
             <span className="rotas-dashboard-v2-eyebrow"><BarChart3 size={13} aria-hidden="true" /> ODONTOART · AGENDA+ ROTAS</span>
-            <h2 className="font-display text-2xl text-ink">Dashboard</h2>
-            <p className="mt-2 text-sm text-ink/65">
+            <h2 className="rotas-dashboard-v2-title font-display text-2xl text-ink">Dashboard</h2>
+            <p className="rotas-dashboard-v2-description mt-2 text-sm text-ink/65">
               Analise robusta com cruzamento de visitas, vidas registradas, aceite digital e cobertura comercial.
             </p>
           </div>
           {tab !== "visao" ? (
-            <div className="flex flex-wrap items-end gap-2">
+            <div className="rotas-dashboard-v2-filters flex flex-wrap items-end gap-2">
               <label className="text-xs font-semibold text-ink/70">
                 De
                 <input
@@ -1666,23 +1666,23 @@ function DashboardEstrategicoForUser() {
             </div>
           ) : null}
         </div>
-        <div className="mt-4 flex flex-wrap gap-2">
+        <div className="rotas-dashboard-v2-tabs mt-4 flex flex-wrap gap-2">
             {visibleTabs.map((item) => (
             <button
               key={item.key}
               type="button"
               onClick={() => setTab(item.key)}
               className={[
-                "rounded-full border px-3 py-1.5 text-xs font-semibold transition",
+                "rotas-dashboard-v2-tab rounded-full border px-3 py-1.5 text-xs font-semibold transition",
                 tab === item.key
-                  ? "border-sea bg-sea/10 text-sea"
+                  ? "is-active border-sea bg-sea/10 text-sea"
                   : "border-sea/20 bg-white text-ink/70 hover:border-sea/40",
               ].join(" ")}
             >
               {item.label}
             </button>
           ))}
-          <span className="inline-flex items-center gap-1 rounded-full border border-sea/20 bg-white px-3 py-1.5 text-[11px] text-ink/60">
+          <span className="rotas-dashboard-v2-data-badge inline-flex items-center gap-1 rounded-full border border-sea/20 bg-white px-3 py-1.5 text-[11px] text-ink/60">
             <Filter size={12} />
             Dados combinados
           </span>
@@ -1691,7 +1691,7 @@ function DashboardEstrategicoForUser() {
               type="button"
               onClick={() => void exportCurrentTab()}
               disabled={exportingXlsx !== null || loading}
-              className="inline-flex items-center gap-1.5 rounded-full border border-sea/25 bg-white px-3 py-1.5 text-xs font-semibold text-sea transition hover:bg-sea/5 disabled:cursor-wait disabled:opacity-50"
+              className="rotas-dashboard-v2-export inline-flex items-center gap-1.5 rounded-full border border-sea/25 bg-white px-3 py-1.5 text-xs font-semibold text-sea transition hover:bg-sea/5 disabled:cursor-wait disabled:opacity-50"
               title={`Exportar todos os numeros da aba ${TABS.find((item) => item.key === tab)?.label ?? tab}`}
               aria-label="Exportar a aba completa em XLSX"
             >
@@ -1700,7 +1700,7 @@ function DashboardEstrategicoForUser() {
             </button>
           ) : null}
         </div>
-        {exportXlsxError ? <p className="mt-2 text-xs text-red-600">{exportXlsxError}</p> : null}
+        {exportXlsxError ? <p className="rotas-dashboard-v2-export-error mt-2 text-xs text-red-600">{exportXlsxError}</p> : null}
       </header>
 
       {tab === "visao" ? (
