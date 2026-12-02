@@ -2181,16 +2181,16 @@ export default function Dashboard() {
   };
 
   return (
-    <div id="dashboard-export-root" className="space-y-4 md:space-y-6">
+    <div id="dashboard-export-root" className="dashboard-legacy-root space-y-4 md:space-y-6">
       <header className="space-y-3">
         <div className="flex flex-wrap items-start justify-between gap-4">
-          <div>
+          <div className="dashboard-legacy-heading">
             <h2 className="font-display text-2xl text-ink">Dashboard</h2>
             <p className="mt-2 text-sm text-muted">
               Indicadores gerais da agenda e visitas comerciais.
             </p>
           </div>
-          <div className="flex flex-wrap items-end gap-3">
+          <div className="dashboard-legacy-filters flex flex-wrap items-end gap-3">
             {canSelectSupervisor && (
               <>
                 <label className="flex min-w-[220px] flex-col gap-1 text-xs font-semibold text-ink/70">
@@ -2356,7 +2356,7 @@ export default function Dashboard() {
               {scheduledCountsError}
             </div>
           )}
-          <section className={`grid gap-4 ${isVendor ? "md:grid-cols-4" : "md:grid-cols-3"}`}>
+          <section className={`dashboard-kpi-grid grid gap-4 ${isVendor ? "md:grid-cols-4" : "md:grid-cols-3"}`}>
             <div className="rounded-2xl border border-sea/20 bg-sand/40 p-4 md:p-5">
               <p className="text-xs uppercase tracking-[0.2em] text-ink/60">Hoje</p>
               <p className="mt-2 font-display text-3xl text-ink">
