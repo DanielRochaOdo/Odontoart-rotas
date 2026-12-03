@@ -11,8 +11,8 @@ export const registerEmpresaCreationRoutes = (app: FastifyInstance, database: Po
     if (!requireSameOrigin(request, reply)) return;
     const account = await requireAuthenticatedUser(request, reply, database);
     if (!account) return;
-    if (account.role !== "SUPERVISOR") {
-      return reply.code(403).send({ code: "EMPRESA_CREATE_FORBIDDEN", message: "Apenas supervisores podem cadastrar empresas." });
+    if (account.role !== "SUPERVISOR" && account.role !== "ASSISTENTE") {
+      return reply.code(403).send({ code: "EMPRESA_CREATE_FORBIDDEN", message: "Apenas supervisores e assistentes podem cadastrar empresas." });
     }
 
     const parsed = empresaCreateSchema.safeParse(request.body);
