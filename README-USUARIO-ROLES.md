@@ -9,7 +9,9 @@ Este guia explica, de forma simples, o que cada perfil pode fazer no sistema.
 - A antiga aba Sincronização ERP foi removida de Configurações. As APIs de sincronização também exigem ADMIN, inclusive quando existe uma liberação anterior válida.
 - ADMIN não aparece como opção de criação ou alteração de perfil no sistema. A atribuição e a remoção desse perfil são feitas exclusivamente por SQL com a credencial proprietária do banco.
 - Supervisores e assistentes não podem alterar dados ou credenciais de uma conta ADMIN pela API de usuários.
-- A senha adicional de liberação do ERP continua necessária no Sync.
+- O Sync usa apenas a sessão autenticada do ADMIN, sem senha adicional de liberação. A restrição é verificada em todas as rotas da API.
+- “Sincronizar todas” consulta todos os códigos cadastrados. A execução continua no servidor ao sair da tela, com histórico, detalhes por código e reprocessamento explícito de falhas.
+- A migration `020_general_erp_sync.sql` registra execuções e reajustes dos planos 2, 18, 19 e 20. Nas filiais, endereços e informações operacionais são preservados; Vidas Qtde. usa AssociadoTotal, como o KPI.
 
 Para atribuir o perfil no PostgreSQL nativo, aplique a migration `019_admin_role.sql` e execute [definir_admin.sql](docs/sql/definir_admin.sql), substituindo o e-mail indicado. Nenhuma conta é promovida pela migration. O script encerra as sessões da conta para que ela entre novamente com o novo perfil.
 

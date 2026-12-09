@@ -1,0 +1,50 @@
+import type { OdontoartReajuste } from "./erpPlans.js";
+
+export type SyncMode = "all" | "selected" | "retry";
+export type SyncItemStatus = "pending" | "processing" | "updated" | "no_changes" | "failed" | "erp_not_found" | "local_not_found";
+export type SyncScope = { unique_codes: number; linked_companies: number; companies_without_code: number };
+export type SyncRun = {
+  id: string;
+  mode: SyncMode;
+  source_run_id: string | null;
+  requested_by: string | null;
+  requested_by_name: string;
+  status: "running" | "completed" | "completed_with_errors";
+  total_codes: number;
+  total_companies: number;
+  companies_without_code: number;
+  started_at: string;
+  finished_at: string | null;
+  last_progress_at: string;
+  processed_codes: number;
+  updated: number;
+  no_changes: number;
+  failed: number;
+  erp_not_found: number;
+  local_not_found: number;
+  updated_companies: number;
+  changed_adjustments: number;
+  warning_codes: number;
+};
+export type SyncChange = { field: string; before: string | number | null; after: string | number | null };
+export type SyncItemDetails = {
+  companies: Array<{ id: string; name: string | null; is_branch: boolean; changes: SyncChange[] }>;
+  history: OdontoartReajuste[];
+  history_changes: Array<{ before: OdontoartReajuste | null; after: OdontoartReajuste }>;
+  warnings: string[];
+};
+export type SyncItem = {
+  id: string;
+  run_id: string;
+  codigo: string;
+  company_name: string | null;
+  company_count: number;
+  status: SyncItemStatus;
+  updated_companies: number;
+  changed_adjustments: number;
+  warning_count: number;
+  error_message: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+};
+export type SyncStartRequest = { mode: "all" } | { mode: "selected"; codes: string[] } | { mode: "retry"; source_run_id: string };

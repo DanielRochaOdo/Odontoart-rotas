@@ -18,7 +18,6 @@ const { registerVisitInstructionRoutes } = await import("../src/routes/visitInst
 const { registerAgendaVisitGenerationRoutes } = await import("../src/routes/agendaVisitGeneration.js");
 const { registerEmpresaRecordUpdateRoutes } = await import("../src/routes/empresaRecordUpdates.js");
 const id = "00000000-0000-4000-8000-000000000001";
-const token = "00000000-0000-4000-8000-000000000002";
 const headers = { origin: env.APP_ORIGIN, cookie: "odontoart_session=test" };
 
 const setup = async (role: string, inactive = false) => {
@@ -27,8 +26,6 @@ const setup = async (role: string, inactive = false) => {
     query: async (sql: string) => {
       if (["BEGIN", "COMMIT", "ROLLBACK"].includes(sql)) return { rows: [] };
       if (sql.includes("FROM public.profiles WHERE id")) return { rows: [{ user_id: id, role: "ADMIN" }] };
-      if (sql.includes("UPDATE public.erp_sync_unlock_sessions")) return { rowCount: 1, rows: [{ id: token }] };
-      if (sql.includes("SELECT codigo, empresa FROM public.empresas")) return { rows: [{ codigo: "239", empresa: "Example" }] };
       if (sql.includes("INSERT INTO public.erp_sync_manual_logs")) { writes.push("audit"); return { rows: [] }; }
       throw new Error(`Unexpected transaction query: ${sql}`);
     },
@@ -38,6 +35,8 @@ const setup = async (role: string, inactive = false) => {
     query: async (sql: string) => {
       if (sql.includes("FROM app_sessions")) return { rows: [{ id, profile_id: id, role, email: "test@example.invalid", is_inactive: inactive }] };
       if (sql.includes("INSERT INTO public.erp_sync_manual_logs")) { writes.push("denied-audit"); return { rows: [] }; }
+      if (sql.includes("AS unique_codes")) return { rows: [{ unique_codes: 1, linked_companies: 2, companies_without_code: 1 }] };
+      if (sql.includes("FROM public.erp_sync_runs r")) return { rows: [] };
       if (sql.includes("FROM public.audit_logs") || sql.includes("FROM public.profiles p")) return { rows: [] };
       throw new Error(`Unexpected query: ${sql}`);
     },
@@ -45,7 +44,7 @@ const setup = async (role: string, inactive = false) => {
   } as unknown as Pool;
   const app = Fastify();
   await app.register(cookie);
-  registerErpSyncRoutes(app, database, "unused-test-token");
+  registerErpSyncRoutes(app, database);
   registerSettingsUserRoutes(app, database);
   registerAuditLogRoutes(app, database);
   registerVisitInstructionRoutes(app, database);
@@ -54,26 +53,50 @@ const setup = async (role: string, inactive = false) => {
   return { app, writes };
 };
 
+const syncRequests = [
+  { method: "GET" as const, url: "/api/erp-sync/overview" },
+  { method: "GET" as const, url: "/api/erp-sync/runs" },
+  { method: "GET" as const, url: `/api/erp-sync/runs/${id}` },
+  { method: "GET" as const, url: `/api/erp-sync/runs/${id}/items` },
+  { method: "GET" as const, url: `/api/erp-sync/runs/${id}/items/${id}` },
+  { method: "POST" as const, url: "/api/erp-sync/runs", payload: { mode: "all" } },
+];
 for (const role of ["SUPERVISOR", "ASSISTENTE", "VENDEDOR", "UNKNOWN"]) {
-  test(`${role} cannot access any Sync API, even with an unlock token`, async (t) => {
+  test(`${role} cannot access any Sync API`, async (t) => {
     const { app, writes } = await setup(role); t.after(() => app.close());
-    for (const endpoint of ["unlock", "lock", "preview", "execute-wave"]) {
-      const response = await app.inject({ method: "POST", url: `/api/erp-sync/${endpoint}`, headers,
-        payload: { release_password: "test", unlock_token: token, codes: ["239"], offset: 0, limit: 20 } });
+    for (const request of syncRequests) {
+      const response = await app.inject({ ...request, headers });
       assert.equal(response.statusCode, 403, response.body);
       assert.equal(response.json().code, "ERP_SYNC_FORBIDDEN");
     }
-    assert.deepEqual(writes, Array(4).fill("denied-audit"));
+    assert.deepEqual(writes, Array(syncRequests.length).fill("denied-audit"));
   });
 }
 
-test("ADMIN can preview Sync with a valid unlock session", async (t) => {
+test("ADMIN opens Sync using only the authenticated session", async (t) => {
   const { app, writes } = await setup("ADMIN"); t.after(() => app.close());
-  const response = await app.inject({ method: "POST", url: "/api/erp-sync/preview", headers,
-    payload: { unlock_token: token, codes: ["239"] } });
+  const response = await app.inject({ method: "GET", url: "/api/erp-sync/overview", headers });
   assert.equal(response.statusCode, 200, response.body);
-  assert.equal(response.json().found_local_count, 1);
-  assert.deepEqual(writes, ["audit"]);
+  assert.equal(response.json().scope.unique_codes, 1);
+  assert.equal(response.json().latest, null);
+  assert.deepEqual(writes, []);
+});
+
+test("Removed password and browser-wave endpoints are unavailable", async (t) => {
+  const { app } = await setup("ADMIN"); t.after(() => app.close());
+  for (const endpoint of ["unlock", "lock", "execute-wave", "preview"]) {
+    const response = await app.inject({ method: "POST", url: `/api/erp-sync/${endpoint}`, headers, payload: {} });
+    assert.equal(response.statusCode, 404, response.body);
+  }
+});
+
+test("ADMIN start rejects foreign origins and invalid payloads", async (t) => {
+  const { app } = await setup("ADMIN"); t.after(() => app.close());
+  const foreign = await app.inject({ method: "POST", url: "/api/erp-sync/runs", headers: { ...headers, origin: "https://other.invalid" }, payload: { mode: "all" } });
+  assert.equal(foreign.statusCode, 403);
+  assert.equal(foreign.json().code, "ORIGIN_REJECTED");
+  const invalid = await app.inject({ method: "POST", url: "/api/erp-sync/runs", headers, payload: { mode: "all", unlock_token: id } });
+  assert.equal(invalid.statusCode, 400);
 });
 
 for (const role of ["ADMIN", "SUPERVISOR", "ASSISTENTE"]) {
@@ -117,9 +140,9 @@ test("ADMIN inherits supervisor APIs including logs, companies, visits and setti
 
 test("Inactive ADMIN and requests without a session remain blocked", async (t) => {
   const { app } = await setup("ADMIN", true); t.after(() => app.close());
-  const inactive = await app.inject({ method: "POST", url: "/api/erp-sync/preview", headers, payload: {} });
+  const inactive = await app.inject({ method: "POST", url: "/api/erp-sync/runs", headers, payload: { mode: "all" } });
   assert.equal(inactive.statusCode, 403);
   assert.equal(inactive.json().code, "ACCOUNT_INACTIVE");
-  const anonymous = await app.inject({ method: "POST", url: "/api/erp-sync/preview", headers: { origin: headers.origin }, payload: {} });
+  const anonymous = await app.inject({ method: "POST", url: "/api/erp-sync/runs", headers: { origin: headers.origin }, payload: {} });
   assert.equal(anonymous.statusCode, 401);
 });

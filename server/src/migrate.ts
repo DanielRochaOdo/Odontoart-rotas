@@ -74,6 +74,7 @@ try {
       EXECUTE format('GRANT SELECT, INSERT, UPDATE ON TABLE public.kpi_sync_runs, public.kpi_sync_run_items, public.kpi_sync_run_errors, public.kpi_movimentos_mensais TO %I', runtime_role);
       EXECUTE format('GRANT SELECT ON TABLE public.erp_sync_release_secret TO %I', runtime_role);
       EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.erp_sync_unlock_sessions TO %I', runtime_role);
+      EXECUTE format('GRANT SELECT, INSERT, UPDATE ON TABLE public.erp_sync_runs, public.erp_sync_run_items, public.erp_company_adjustments TO %I', runtime_role);
       EXECUTE format('GRANT INSERT ON TABLE public.erp_sync_manual_logs TO %I', runtime_role);
       EXECUTE format('GRANT USAGE, SELECT ON SEQUENCE public.erp_sync_manual_logs_id_seq TO %I', runtime_role);
       EXECUTE format('GRANT INSERT (id, email, password_hash, email_confirmed_at, created_at), UPDATE (email, email_confirmed_at, password_hash) ON TABLE public.app_users TO %I', runtime_role);

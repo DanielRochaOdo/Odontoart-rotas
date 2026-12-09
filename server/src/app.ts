@@ -80,7 +80,7 @@ export const createApp = (database: Pool) => {
   registerSettingsUserRoutes(app, database);
   registerOdontoartErpRoutes(app, database, odontoartToken);
   registerFilaRoutes(app, database, odontoartToken);
-  registerErpSyncRoutes(app, database, odontoartToken);
+  registerErpSyncRoutes(app, database);
   registerKpiSyncRoutes(app, database);
   registerHealthRoutes(app, database);
   return app;

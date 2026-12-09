@@ -35,6 +35,7 @@ services:
       context: .
       dockerfile: Dockerfile
     restart: unless-stopped
+    stop_grace_period: 45s
     logging: *default-logging
     depends_on:
       database:

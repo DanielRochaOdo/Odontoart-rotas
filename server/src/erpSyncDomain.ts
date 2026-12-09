@@ -1,142 +1,118 @@
-export const erpSyncFields = [
-  "cnpj", "empresa", "grupo", "obs_comercial", "corte", "venc", "valor",
-  "vidas_qtde", "situacao", "cidade", "uf", "endereco", "complemento", "bairro", "cep",
-] as const;
+import { ODONTOART_PLANOS, extractOdontoartHistoricoReajustes, type OdontoartHistoricoReajusteRow } from "./erpPlans.js";
 
-export type ErpSyncField = typeof erpSyncFields[number];
-export type ErpSyncValue = string | number | null;
+export const erpSharedFields = ["cnpj", "empresa", "grupo", "obs_comercial", "corte", "venc", "valor", "vidas_qtde", "situacao"] as const;
+export const erpAddressFields = ["cidade", "uf", "endereco", "complemento", "bairro", "cep"] as const;
+export type ErpSyncField = typeof erpSharedFields[number] | typeof erpAddressFields[number];
 export type ErpSyncUpdates = Partial<Record<ErpSyncField, string | number>>;
 
-const numberValue = (value: unknown): number | null => {
-  if (typeof value === "number" && Number.isFinite(value)) return value;
-  if (typeof value !== "string") return null;
-  const normalized = value.replace(/\./g, "").replace(",", ".").trim();
-  if (!normalized) return null;
-  const parsed = Number(normalized);
-  return Number.isFinite(parsed) ? parsed : null;
-};
-
-const object = (value: unknown): Record<string, unknown> | null =>
-  value !== null && typeof value === "object" && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : null;
-
-const readKey = (record: Record<string, unknown>, key: string) => {
-  const entry = Object.entries(record).find(([candidate]) => candidate.toLowerCase() === key.toLowerCase());
-  return entry?.[1];
-};
-
-const readKeys = (record: Record<string, unknown>, keys: string[]) => {
+const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
+const read = (company: Record<string, unknown>, ...keys: string[]) => {
   for (const key of keys) {
-    const value = readKey(record, key);
-    if (value !== undefined) return value;
+    const found = Object.keys(company).find((candidate) => candidate.toLowerCase() === key.toLowerCase());
+    if (found !== undefined && company[found] !== null && company[found] !== undefined && company[found] !== "") return company[found];
   }
   return undefined;
 };
 
-const readStringDeep = (value: unknown, keys: string[], depth = 0): string | null => {
-  if (depth > 5 || value === null || value === undefined) return null;
-  if (Array.isArray(value)) {
-    for (const entry of value) {
-      const found = readStringDeep(entry, keys, depth + 1);
-      if (found !== null) return found;
-    }
-    return null;
-  }
-  const record = object(value);
-  if (!record) return null;
-  for (const key of keys) {
-    const candidate = readKey(record, key);
-    if (typeof candidate === "string" && candidate.trim()) return candidate.trim();
-    if (typeof candidate === "number" && Number.isFinite(candidate)) return String(candidate);
-  }
-  for (const child of Object.values(record)) {
-    const found = readStringDeep(child, keys, depth + 1);
-    if (found !== null) return found;
-  }
-  return null;
-};
-
-const normalizedDigits = (value: string | null, length: number) => {
-  const digits = (value ?? "").replace(/\D/g, "").slice(0, length);
-  return digits.length === length ? digits : null;
-};
-
-export const extractErpCompany = (payload: unknown) => {
-  const root = object(payload);
-  const rows = Array.isArray(root?.dados) ? root.dados : Array.isArray(payload) ? payload : [];
-  return object(rows[0]);
-};
-
-export const buildErpUpdates = (company: Record<string, unknown>, payload: unknown): ErpSyncUpdates => {
-  const updates: ErpSyncUpdates = {};
-  const cnpjDigits = normalizedDigits(String(readKeys(company, ["CNPJ", "Cnpj", "cnpj", "CnpjCpf"]) ?? ""), 14);
-  if (cnpjDigits) updates.cnpj = `${cnpjDigits.slice(0, 2)}.${cnpjDigits.slice(2, 5)}.${cnpjDigits.slice(5, 8)}/${cnpjDigits.slice(8, 12)}-${cnpjDigits.slice(12)}`;
-
-  const name = readStringDeep(company, ["NomeFantazia", "NomeFantasia", "RazaoSocial"]);
-  if (name) updates.empresa = name;
-  const group = readKey(company, "EmpresaGrupo") ?? readStringDeep(company, ["EmpresaGrupo", "empresaGrupo", "Grupo", "grupo"]) ?? readStringDeep(payload, ["EmpresaGrupo", "empresaGrupo", "Grupo", "grupo"]);
-  if (group !== null && group !== undefined && String(group).trim()) updates.grupo = String(group).trim();
-  const commercialNote = readStringDeep(company, ["ObservacaoComercial", "observacaoComercial", "observacao_comercial", "ObsComercial", "obsComercial"])
-    ?? readStringDeep(payload, ["ObservacaoComercial", "observacaoComercial"]);
-  if (commercialNote) updates.obs_comercial = commercialNote;
-
-  const corte = numberValue(readKeys(company, ["Corte", "corte", "DiaCorte", "diaCorte"]));
-  if (corte !== null) updates.corte = corte;
-  const venc = numberValue(readKeys(company, ["Vencimento", "vencimento", "DiaVencimento", "diaVencimento", "Venc", "venc"]));
-  if (venc !== null) updates.venc = venc;
-  const valorDirect = numberValue(readKey(company, "ValorTitular"));
-  const planRows = readKey(company, "PrecoPlano");
-  const valor = valorDirect ?? (Array.isArray(planRows)
-    ? planRows.map((row) => numberValue(readKey(object(row) ?? {}, "ValorTitular"))).find((entry) => entry !== null) ?? null
-    : null);
-  if (valor !== null) updates.valor = valor;
-  const vidas = numberValue(readKeys(company, ["AssociadoTotal", "associadoTotal", "associado_total"]));
-  if (vidas !== null) updates.vidas_qtde = vidas;
-
-  const status = readStringDeep(company, ["NomeSituacao", "nomeSituacao", "situacao", "status"])
-    ?? readStringDeep(payload, ["NomeSituacao", "nomeSituacao", "situacao", "status"]);
-  if (status) updates.situacao = status;
-  const city = readStringDeep(company, ["MunicipioNome", "municipioNome", "Cidade", "cidade"]);
-  if (city) updates.cidade = city;
-  const uf = readStringDeep(company, ["UfNome", "ufNome", "UF", "uf"]);
-  if (uf) updates.uf = uf;
-  const street = readStringDeep(company, ["Logradouro", "logradouro"]);
-  const number = readStringDeep(company, ["Numero", "numero"]);
-  const address = [street, number].filter((part): part is string => Boolean(part?.trim())).join(", ");
-  if (address) updates.endereco = address;
-  const complement = readStringDeep(company, ["Complemento", "complemento"]);
-  if (complement) updates.complemento = complement;
-  const neighborhood = readStringDeep(company, ["BairroNome", "bairroNome", "Bairro", "bairro"]);
-  if (neighborhood) updates.bairro = neighborhood;
-  const cepRaw = readStringDeep(company, ["Cep", "CEP", "cep", "CobrancaCep", "cobrancaCep", "FaturaCep", "faturaCep"]);
-  const cepDigits = normalizedDigits(cepRaw, 8);
-  if (cepDigits) updates.cep = `${cepDigits.slice(0, 5)}-${cepDigits.slice(5)}`;
-  return updates;
-};
-
-const numericFields = new Set<ErpSyncField>(["corte", "venc", "valor", "vidas_qtde"]);
-
-export const normalizeErpSyncValue = (field: ErpSyncField, value: unknown): ErpSyncValue => {
-  if (value === null || value === undefined) return null;
-  if (numericFields.has(field)) return numberValue(value);
-  if (typeof value === "string") return value.trim() || null;
-  if (typeof value === "number" && Number.isFinite(value)) return String(value);
-  return null;
-};
-
+export const normalizeSyncCode = (value: string | number) => String(value).trim().replace(/\.\d+$/, "");
 export const parseErpSyncCodes = (values: string[]) => {
-  const codes: string[] = [];
-  const seen = new Set<string>();
-  for (const value of values) {
-    for (const part of value.split(/[\n,;]+/g)) {
-      const code = part.trim();
-      if (code && !seen.has(code)) {
-        seen.add(code);
-        codes.push(code);
-      }
+  const codes = [...new Set(values.flatMap((value) => value.split(/[\n,;]+/).map(normalizeSyncCode).filter(Boolean)))];
+  return codes;
+};
+
+export const parseErpNumber = (value: unknown, field: string): number => {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string") {
+    const text = value.trim();
+    const br = /^[+-]?(?:\d+|\d{1,3}(?:\.\d{3})+),\d+$/.test(text);
+    if (br || /^[+-]?\d+(?:\.\d+)?$/.test(text)) {
+      const number = Number(br ? text.replace(/\./g, "").replace(",", ".") : text);
+      if (Number.isFinite(number)) return number;
     }
   }
-  if (codes.length > 1000) throw new Error("Limite excedido: máximo de 1000 códigos por solicitação.");
-  return codes;
+  throw new Error(`ERP retornou um número inválido para ${field}.`);
+};
+
+export const normalizeErpSyncValue = (field: ErpSyncField, value: unknown): string | number | null => {
+  if (value === null || value === undefined || value === "") return null;
+  if (["corte", "venc", "valor", "vidas_qtde"].includes(field)) return parseErpNumber(value, field);
+  if (typeof value !== "string" && typeof value !== "number") throw new Error(`Valor cadastral inválido em ${field}.`);
+  return String(value).trim() || null;
+};
+
+export const prepareErpCompany = (payload: unknown, code: string) => {
+  if (!record(payload) || !Array.isArray(payload.dados)) throw new Error("Resposta incompleta do ERP: dados deve ser uma lista.");
+  if (!payload.dados.length) return null;
+  const matches = payload.dados.filter((row) => record(row) && ["string", "number"].includes(typeof row.Id) && normalizeSyncCode(row.Id as string | number) === code);
+  if (matches.length !== 1) throw new Error(`ERP retornou ${matches.length} correspondências exatas para o código ${code}.`);
+  const company = matches[0] as Record<string, unknown>;
+  const updates: ErpSyncUpdates = {};
+  const preserved: string[] = [];
+  const textField = (field: ErpSyncField, ...keys: string[]) => {
+    const raw = read(company, ...keys);
+    if (raw === undefined || (typeof raw === "string" && !raw.trim())) { preserved.push(field); return; }
+    if (typeof raw !== "string" && typeof raw !== "number") throw new Error(`ERP retornou um texto inválido para ${field}.`);
+    updates[field] = String(raw).trim();
+  };
+  textField("empresa", "NomeFantazia", "NomeFantasia", "RazaoSocial");
+  if (!updates.empresa) throw new Error("Resposta incompleta do ERP: nome da empresa ausente.");
+  textField("cnpj", "CNPJ", "CnpjCpf");
+  if (updates.cnpj) {
+    const digits = String(updates.cnpj).replace(/\D/g, "");
+    if (digits.length !== 14) throw new Error("ERP retornou CNPJ inválido; eram esperados 14 dígitos.");
+    updates.cnpj = `${digits.slice(0, 2)}.${digits.slice(2, 5)}.${digits.slice(5, 8)}/${digits.slice(8, 12)}-${digits.slice(12)}`;
+  }
+  textField("grupo", "EmpresaGrupo", "Grupo");
+  textField("obs_comercial", "ObservacaoComercial", "observacao_comercial", "ObsComercial");
+  textField("situacao", "NomeSituacao", "situacao", "status");
+  for (const [field, keys] of [["corte", ["Corte", "DiaCorte"]], ["venc", ["Vencimento", "DiaVencimento", "Venc"]]] as const) {
+    const raw = read(company, ...keys);
+    if (raw === undefined) { preserved.push(field); continue; }
+    const value = parseErpNumber(raw, field);
+    if (!Number.isInteger(value) || value < 0 || value > 31) throw new Error(`ERP retornou dia inválido para ${field}.`);
+    updates[field] = value;
+  }
+  let price: unknown;
+  if (company.PrecoPlano !== undefined && company.PrecoPlano !== null) {
+    if (!Array.isArray(company.PrecoPlano)) throw new Error("ERP retornou PrecoPlano inválido.");
+    if (company.PrecoPlano.some((row) => !record(row))) throw new Error("ERP retornou um registro inválido em PrecoPlano.");
+    // Match the company form: supported plans in 2/18/19/20 order take
+    // precedence over the top-level price, regardless of ERP array order.
+    for (const plan of ODONTOART_PLANOS) {
+      const matches = company.PrecoPlano.filter((row) => Number(read(row, "Plano", "IdPlano", "PlanoId", "CodigoPlano", "id")) === plan.codigo);
+      if (matches.length > 1) throw new Error(`ERP retornou preços duplicados para o plano ${plan.codigo}.`);
+      if (matches.length) price = read(matches[0], "ValorTitular", "valor_titular", "Titular");
+      if (price !== undefined) break;
+    }
+  }
+  if (price === undefined) price = read(company, "ValorTitular");
+  if (price === undefined) preserved.push("valor");
+  else {
+    updates.valor = parseErpNumber(price, "ValorTitular");
+    if (updates.valor < 0) throw new Error("ERP retornou ValorTitular negativo.");
+  }
+  // Same source as KPI. Missing values must never become zero.
+  const lives = parseErpNumber(read(company, "AssociadoTotal"), "AssociadoTotal");
+  if (!Number.isSafeInteger(lives) || lives < 0) throw new Error("ERP retornou AssociadoTotal inválido.");
+  updates.vidas_qtde = lives;
+  textField("cidade", "MunicipioNome", "Cidade");
+  textField("uf", "UfNome", "UF");
+  textField("bairro", "BairroNome", "Bairro");
+  textField("complemento", "Complemento");
+  textField("cep", "Cep", "CobrancaCep", "FaturaCep");
+  if (updates.cep) {
+    const digits = String(updates.cep).replace(/\D/g, "");
+    if (digits.length !== 8) throw new Error("ERP retornou CEP inválido; eram esperados 8 dígitos.");
+    updates.cep = `${digits.slice(0, 5)}-${digits.slice(5)}`;
+  }
+  const street = read(company, "Logradouro");
+  const number = read(company, "Numero");
+  if (street !== undefined) {
+    if (typeof street !== "string" || !street.trim() || (number !== undefined && typeof number !== "string" && typeof number !== "number")) throw new Error("ERP retornou endereço inválido.");
+    updates.endereco = [street.trim(), number === undefined ? null : String(number).trim()].filter(Boolean).join(", ");
+  } else preserved.push("endereco");
+  const history = extractOdontoartHistoricoReajustes({ HistoricoReajuste: company.HistoricoReajuste as OdontoartHistoricoReajusteRow[] | null | undefined });
+  const warnings = preserved.length ? [`Campos ausentes ou vazios preservados: ${preserved.join(", ")}.`] : [];
+  if (company.HistoricoReajuste === undefined || company.HistoricoReajuste === null) warnings.push("Histórico de reajustes não informado pelo ERP; registros existentes preservados.");
+  return { updates, history, warnings };
 };

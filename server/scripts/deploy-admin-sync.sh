@@ -7,7 +7,7 @@ umask 077
 project=odontoart-native-prod-20261201
 database_container="$project-database-1"
 gateway_container="$project-api-edge-1"
-target_migration=019_admin_role.sql
+target_migration=020_general_erp_sync.sql
 server_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 backup_root="${1:?Informe uma pasta absoluta para o backup}"
 phase=preflight
@@ -26,7 +26,7 @@ compose=(docker compose -p "$project" --env-file .env -f compose.yaml -f compose
 "${compose[@]}" config --quiet
 
 # Check the live manifest before backups, builds or schema changes. The regular
-# runner applies every pending migration; this deployment allows only 019.
+# runner applies every pending migration; this deployment allows 019 and 020.
 applied_manifest="$(docker exec "$database_container" sh -ec \
   'PGPASSWORD="$POSTGRES_PASSWORD" psql -X -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -At -F " " -c "SELECT name, checksum FROM public.schema_migrations ORDER BY name"')"
 [[ -n "$applied_manifest" ]]
@@ -48,7 +48,7 @@ for file in migrations/[0-9][0-9][0-9]_*.sql; do
       printf 'Checksum divergente da migration ja aplicada: %s\n' "$name" >&2
       exit 1
     fi
-  elif [[ "$name" != "$target_migration" ]]; then
+  elif [[ "$name" != 019_admin_role.sql && "$name" != "$target_migration" ]]; then
     pending+=("$name")
   fi
 done
@@ -106,9 +106,16 @@ BEGIN
   IF to_regprocedure('public.guard_admin_role_assignment()') IS NULL THEN
     RAISE EXCEPTION 'public.guard_admin_role_assignment() is missing after deployment';
   END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM public.schema_migrations WHERE name = '020_general_erp_sync.sql'
+  ) OR to_regclass('public.erp_sync_runs') IS NULL
+    OR to_regclass('public.erp_sync_run_items') IS NULL
+    OR to_regclass('public.erp_company_adjustments') IS NULL THEN
+    RAISE EXCEPTION 'General Sync migration or tables are missing after deployment';
+  END IF;
 END;
 $verification$;
-SELECT name, applied_at FROM public.schema_migrations WHERE name = '019_admin_role.sql';
+SELECT name, applied_at FROM public.schema_migrations WHERE name IN ('019_admin_role.sql', '020_general_erp_sync.sql') ORDER BY name;
 SELECT enumlabel FROM pg_enum WHERE enumtypid = 'public.user_role'::regtype ORDER BY enumsortorder;
 SELECT to_regprocedure('public.guard_admin_role_assignment()') AS admin_guard;
 SQL

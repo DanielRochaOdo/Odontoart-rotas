@@ -2,6 +2,8 @@ import { createApp } from "./app.js";
 import { config } from "./config.js";
 import { createDatabasePool } from "./database.js";
 import { loadMigrationManifest } from "./migrationManifest.js";
+import { startErpSyncWorker } from "./erpSyncWorker.js";
+import { requireOdontoartToken } from "./routes/odontoartErp.js";
 
 const database = createDatabasePool();
 const app = createApp(database);
@@ -43,12 +45,18 @@ database.on("error", (error) => {
 });
 
 await app.listen({ host: config.HOST, port: config.PORT });
+const syncWorker = startErpSyncWorker(requireOdontoartToken(process.env.ODONTOART_TOKEN), app.log);
+void syncWorker.done.catch((error) => {
+  app.log.fatal({ err: error }, "Sync worker stopped unexpectedly; restarting API to recover persisted work");
+  process.exit(1);
+});
 
 const shutdown = async (signal: NodeJS.Signals) => {
   app.log.info({ signal }, "Shutting down API");
 
   try {
     await app.close();
+    await syncWorker.stop();
     await database.end();
   } catch (error) {
     app.log.error({ err: error, signal }, "API shutdown failed");
