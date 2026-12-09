@@ -123,7 +123,6 @@ type CadastroFormState = {
   venc: string;
   valor: string;
   reajuste_pct: string;
-  competencia: string;
   vidas_qtde: string;
   data_da_ultima_visita: string;
   cep: string;
@@ -748,7 +747,6 @@ const buildInitialCadastroForm = (): CadastroFormState => ({
   venc: "",
   valor: "",
   reajuste_pct: "",
-  competencia: "",
   vidas_qtde: "",
   data_da_ultima_visita: "",
   cep: "",
@@ -780,7 +778,6 @@ const restoreCadastroForm = (value: unknown): CadastroFormState => {
     "venc",
     "valor",
     "reajuste_pct",
-    "competencia",
     "vidas_qtde",
     "data_da_ultima_visita",
     "cep",
@@ -1421,7 +1418,6 @@ export default function Clientes() {
         selected.reajuste_pct !== null && selected.reajuste_pct !== undefined
           ? formatPercentInput(String(selected.reajuste_pct))
           : "",
-        competencia: selected.competencia ?? "",
         vidas_qtde: selected.vidas_qtde !== null && selected.vidas_qtde !== undefined ? String(selected.vidas_qtde) : "",
         data_da_ultima_visita: toDateInput(selected.data_da_ultima_visita),
       cep: selected.cep ?? "",
@@ -1636,7 +1632,6 @@ export default function Clientes() {
     const vencValue = sourceForm.venc ? Number(sourceForm.venc) : null;
     const parsedCorte = Number.isFinite(corteValue ?? NaN) ? corteValue : null;
     const parsedVenc = Number.isFinite(vencValue ?? NaN) ? vencValue : null;
-    const competencia = sourceForm.competencia ? formatCompetenciaInput(sourceForm.competencia) : null;
     const parsedDataUltimaVisita = toIsoDateInput(sourceForm.data_da_ultima_visita);
     const parsedVidasQtde = sourceForm.vidas_qtde ? Number(sourceForm.vidas_qtde) : null;
     const created = await createCliente({
@@ -1646,7 +1641,6 @@ export default function Clientes() {
       venc: parsedVenc,
       valor: sourceForm.valor ? parseImportCurrency(sourceForm.valor) : null,
       reajuste_pct: sourceForm.reajuste_pct ? parseImportPercent(sourceForm.reajuste_pct) : null,
-      competencia,
       vidas_qtde: Number.isFinite(parsedVidasQtde ?? NaN) ? parsedVidasQtde : null,
       data_da_ultima_visita: parsedDataUltimaVisita,
       cep: sourceForm.cep.trim() || null,
@@ -2717,7 +2711,6 @@ export default function Clientes() {
       const vencValue = editForm.venc ? Number(editForm.venc) : null;
       const parsedCorte = Number.isFinite(corteValue ?? NaN) ? corteValue : null;
       const parsedVenc = Number.isFinite(vencValue ?? NaN) ? vencValue : null;
-      const competencia = editForm.competencia ? formatCompetenciaInput(editForm.competencia) : null;
       const parsedDataUltimaVisita = toIsoDateInput(editForm.data_da_ultima_visita);
       const parsedVidasQtde = editForm.vidas_qtde ? Number(editForm.vidas_qtde) : null;
       const updated = await updateCliente(selected.id, {
@@ -2727,7 +2720,6 @@ export default function Clientes() {
         venc: parsedVenc,
         valor: editForm.valor ? parseImportCurrency(editForm.valor) : null,
         reajuste_pct: selected.reajuste_pct,
-        competencia,
         vidas_qtde: Number.isFinite(parsedVidasQtde ?? NaN) ? parsedVidasQtde : null,
         data_da_ultima_visita: parsedDataUltimaVisita,
         cep: editForm.cep.trim() || null,
@@ -3419,21 +3411,6 @@ export default function Clientes() {
               <span>Reajustes</span>
               <EmpresaReajusteHistory codigo={form.codigo} empresa={form.empresa} />
             </div>
-            <label className="w-24 flex flex-col gap-1 text-xs font-semibold text-ink/70">
-              <span>Competencia</span>
-              <input
-                value={form.competencia}
-                onChange={(event) =>
-                  setForm((prev) => ({ ...prev, competencia: sanitizeCompetenciaInput(event.target.value) }))
-                }
-                onBlur={(event) =>
-                  setForm((prev) => ({ ...prev, competencia: formatCompetenciaInput(event.target.value) }))
-                }
-                inputMode="numeric"
-                placeholder="MM/AAAA"
-                className="w-full rounded-lg border border-sea/20 bg-white px-2 py-2 text-sm text-ink outline-none focus:border-sea"
-              />
-            </label>
             <label className="w-28 flex flex-col gap-1 text-xs font-semibold text-ink/70">
               <span>Vidas Qtde.</span>
               <input
@@ -3834,11 +3811,6 @@ export default function Clientes() {
                         Obs: {cliente.obs}
                       </div>
                     ) : null}
-                    {cliente.competencia ? (
-                      <div className="text-[11px] text-ink/50">
-                        Competencia: {formatCompetenciaInput(cliente.competencia)}
-                      </div>
-                    ) : null}
                     {cliente.situacao ? (
                       <div className="mt-1 text-[11px] text-ink/50">
                         Situacao: {cliente.situacao}
@@ -4097,27 +4069,6 @@ export default function Clientes() {
                     <span>Reajustes</span>
                     <EmpresaReajusteHistory codigo={editForm.codigo} empresa={editForm.empresa} />
                   </div>
-                  <label className="w-24 flex flex-col gap-1 text-xs font-semibold text-ink/70">
-                    <span>Competencia</span>
-                    <input
-                      value={editForm.competencia}
-                      onChange={(event) =>
-                        setEditForm((prev) => ({
-                          ...prev,
-                          competencia: sanitizeCompetenciaInput(event.target.value),
-                        }))
-                      }
-                      onBlur={(event) =>
-                        setEditForm((prev) => ({
-                          ...prev,
-                          competencia: formatCompetenciaInput(event.target.value),
-                        }))
-                      }
-                      inputMode="numeric"
-                      placeholder="MM/AAAA"
-                      className="w-full rounded-lg border border-sea/20 bg-white px-2 py-2 text-sm text-ink outline-none focus:border-sea"
-                    />
-                  </label>
                   <label className="w-40 flex flex-col gap-1 text-xs font-semibold text-ink/70">
                     Data da ultima visita
                     <input
@@ -4427,7 +4378,6 @@ export default function Clientes() {
                   ["Venc", selected.venc ?? null],
                   ["Valor", null],
                   ["Histórico de reajustes", null],
-                  ["Competencia", selected.competencia ? formatCompetenciaInput(selected.competencia) : "-"],
                   [
                     "Quantidade de vidas",
                     selected.vidas_qtde !== null && selected.vidas_qtde !== undefined ? String(selected.vidas_qtde) : "-",
@@ -4477,10 +4427,6 @@ export default function Clientes() {
                       </button>
                     ) : label === "Histórico de reajustes" ? (
                       <EmpresaReajusteHistory codigo={selected.codigo} empresa={selected.empresa} compact />
-                    ) : label === "Competencia" ? (
-                      <span className="text-sm text-ink">
-                        {selected.competencia ? formatCompetenciaInput(selected.competencia) : "-"}
-                      </span>
                     ) : label === "Quantidade de vidas" ? (
                       <span className="text-sm text-ink">
                         {selected.vidas_qtde !== null && selected.vidas_qtde !== undefined ? selected.vidas_qtde : "-"}
@@ -5004,41 +4950,6 @@ export default function Clientes() {
                   <span>Reajustes</span>
                   <EmpresaReajusteHistory codigo={filialCadastroModal.form.codigo} empresa={filialCadastroModal.form.empresa} />
                 </div>
-                <label className="w-24 flex flex-col gap-1 text-xs font-semibold text-ink/70">
-                  <span>Competencia</span>
-                  <input
-                    value={filialCadastroModal.form.competencia}
-                    onChange={(event) =>
-                      setFilialCadastroModal((prev) =>
-                        prev
-                          ? {
-                              ...prev,
-                              form: {
-                                ...prev.form,
-                                competencia: sanitizeCompetenciaInput(event.target.value),
-                              },
-                            }
-                          : prev,
-                      )
-                    }
-                    onBlur={(event) =>
-                      setFilialCadastroModal((prev) =>
-                        prev
-                          ? {
-                              ...prev,
-                              form: {
-                                ...prev.form,
-                                competencia: formatCompetenciaInput(event.target.value),
-                              },
-                            }
-                          : prev,
-                      )
-                    }
-                    inputMode="numeric"
-                    placeholder="MM/AAAA"
-                    className="w-full rounded-lg border border-sea/20 bg-white px-2 py-2 text-sm text-ink outline-none focus:border-sea"
-                  />
-                </label>
                 <div className="w-[145px] min-w-[145px] shrink-0 flex h-10 items-center rounded-lg border border-sea/15 bg-sand/20 px-3">
                   <label className="flex cursor-pointer items-center gap-2 whitespace-nowrap text-xs font-semibold text-ink/70">
                     <input
