@@ -88,8 +88,26 @@ docker exec "$gateway_container" nginx -s reload
 phase=verification
 docker exec "$gateway_container" wget -qO- http://127.0.0.1:8080/health/ready
 printf '\n'
-docker exec "$database_container" sh -ec \
+docker exec -i "$database_container" sh -ec \
   'PGPASSWORD="$POSTGRES_PASSWORD" psql -X -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1' <<'SQL'
+DO $verification$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM public.schema_migrations WHERE name = '019_admin_role.sql'
+  ) THEN
+    RAISE EXCEPTION 'Migration 019_admin_role.sql is missing after deployment';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_enum
+    WHERE enumtypid = 'public.user_role'::regtype AND enumlabel = 'ADMIN'
+  ) THEN
+    RAISE EXCEPTION 'ADMIN is missing from public.user_role after deployment';
+  END IF;
+  IF to_regprocedure('public.guard_admin_role_assignment()') IS NULL THEN
+    RAISE EXCEPTION 'public.guard_admin_role_assignment() is missing after deployment';
+  END IF;
+END;
+$verification$;
 SELECT name, applied_at FROM public.schema_migrations WHERE name = '019_admin_role.sql';
 SELECT enumlabel FROM pg_enum WHERE enumtypid = 'public.user_role'::regtype ORDER BY enumsortorder;
 SELECT to_regprocedure('public.guard_admin_role_assignment()') AS admin_guard;
