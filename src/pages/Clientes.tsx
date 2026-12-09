@@ -41,6 +41,7 @@ import { fetchEmpresaByCnpjWs } from "../lib/cnpjWsApi";
 import { normalizeSearchText } from "../lib/textNormalize";
 import { CATEGORIA_OPTIONS } from "../lib/categorias";
 import CategoriaLegendPopover from "../components/agenda/CategoriaLegendPopover";
+import EmpresaReajusteHistory from "../components/EmpresaReajusteHistory";
 
 const formatDate = (value: string | null) => {
   if (!value) return "-";
@@ -378,11 +379,6 @@ const formatPercentInput = (value: string) => {
   const parsed = Number(normalized);
   if (!Number.isFinite(parsed)) return cleaned;
   return `${parsed.toFixed(2).replace(".", ",")}%`;
-};
-
-const formatPercentDisplay = (value: number | null | undefined) => {
-  if (value === null || value === undefined || !Number.isFinite(value)) return "-";
-  return `${value.toFixed(2).replace(".", ",")}%`;
 };
 
 const sanitizeCompetenciaInput = (value: string) => {
@@ -2729,7 +2725,7 @@ export default function Clientes() {
         corte: parsedCorte,
         venc: parsedVenc,
         valor: editForm.valor ? parseImportCurrency(editForm.valor) : null,
-        reajuste_pct: editForm.reajuste_pct ? parseImportPercent(editForm.reajuste_pct) : null,
+        reajuste_pct: selected.reajuste_pct,
         competencia,
         vidas_qtde: Number.isFinite(parsedVidasQtde ?? NaN) ? parsedVidasQtde : null,
         data_da_ultima_visita: parsedDataUltimaVisita,
@@ -3418,21 +3414,10 @@ export default function Clientes() {
                 </button>
               </div>
             </label>
-            <label className="w-20 flex flex-col gap-1 text-xs font-semibold text-ink/70">
-              <span>Reajuste %</span>
-              <input
-                value={form.reajuste_pct}
-                onChange={(event) =>
-                  setForm((prev) => ({ ...prev, reajuste_pct: sanitizePercentInput(event.target.value) }))
-                }
-                onBlur={(event) =>
-                  setForm((prev) => ({ ...prev, reajuste_pct: formatPercentInput(event.target.value) }))
-                }
-                inputMode="decimal"
-                placeholder="0,00%"
-                className="w-full rounded-lg border border-sea/20 bg-white px-2 py-2 text-sm text-ink outline-none focus:border-sea"
-              />
-            </label>
+            <div className="w-20 flex flex-col gap-1 text-xs font-semibold text-ink/70">
+              <span>Reajustes</span>
+              <EmpresaReajusteHistory codigo={form.codigo} empresa={form.empresa} />
+            </div>
             <label className="w-24 flex flex-col gap-1 text-xs font-semibold text-ink/70">
               <span>Competencia</span>
               <input
@@ -4107,27 +4092,10 @@ export default function Clientes() {
                       </button>
                     </div>
                   </label>
-                  <label className="w-20 flex flex-col gap-1 text-xs font-semibold text-ink/70">
-                    <span>Reajuste %</span>
-                    <input
-                      value={editForm.reajuste_pct}
-                      onChange={(event) =>
-                        setEditForm((prev) => ({
-                          ...prev,
-                          reajuste_pct: sanitizePercentInput(event.target.value),
-                        }))
-                      }
-                      onBlur={(event) =>
-                        setEditForm((prev) => ({
-                          ...prev,
-                          reajuste_pct: formatPercentInput(event.target.value),
-                        }))
-                      }
-                      inputMode="decimal"
-                      placeholder="0,00%"
-                      className="w-full rounded-lg border border-sea/20 bg-white px-2 py-2 text-sm text-ink outline-none focus:border-sea"
-                    />
-                  </label>
+                  <div className="w-20 flex flex-col gap-1 text-xs font-semibold text-ink/70">
+                    <span>Reajustes</span>
+                    <EmpresaReajusteHistory codigo={editForm.codigo} empresa={editForm.empresa} />
+                  </div>
                   <label className="w-24 flex flex-col gap-1 text-xs font-semibold text-ink/70">
                     <span>Competencia</span>
                     <input
@@ -4457,7 +4425,7 @@ export default function Clientes() {
                   ["Corte", selected.corte ?? null],
                   ["Venc", selected.venc ?? null],
                   ["Valor", null],
-                  ["Reajuste %", formatPercentDisplay(selected.reajuste_pct)],
+                  ["Histórico de reajustes", null],
                   ["Competencia", selected.competencia ? formatCompetenciaInput(selected.competencia) : "-"],
                   [
                     "Quantidade de vidas",
@@ -4506,8 +4474,8 @@ export default function Clientes() {
                           <DollarSign size={12} />
                         )}
                       </button>
-                    ) : label === "Reajuste %" ? (
-                      <span className="text-sm text-ink">{formatPercentDisplay(selected.reajuste_pct)}</span>
+                    ) : label === "Histórico de reajustes" ? (
+                      <EmpresaReajusteHistory codigo={selected.codigo} empresa={selected.empresa} compact />
                     ) : label === "Competencia" ? (
                       <span className="text-sm text-ink">
                         {selected.competencia ? formatCompetenciaInput(selected.competencia) : "-"}
@@ -4656,15 +4624,16 @@ export default function Clientes() {
         </div>
       )}
 
-      {planosModalState && (
-        <div className="rotas-empresas-v2-modal fixed inset-0 z-[70] flex items-start justify-center px-4 pt-6">
+      {planosModalState && createPortal(
+        <div className="rotas-empresas-v2-modal fixed inset-0 z-[10050] flex items-start justify-center overflow-y-auto px-4 pt-6">
           <button
             type="button"
             className="absolute inset-0 bg-ink/30"
             onClick={() => setPlanosModalState(null)}
+            aria-label="Fechar valores por plano"
           />
-          <div className="relative w-full max-w-md rounded-3xl border border-sea/20 bg-white p-6 shadow-card">
-            <h3 className="font-display text-lg text-ink">{planosModalState.title}</h3>
+          <div role="dialog" aria-modal="true" aria-labelledby="empresa-planos-title" className="relative w-full max-w-md rounded-3xl border border-sea/20 bg-white p-6 shadow-card">
+            <h3 id="empresa-planos-title" className="font-display text-lg text-ink">{planosModalState.title}</h3>
             <p className="mt-2 text-xs text-ink/60">
               Planos consultados: 2 (ODONTOART PJ INDIVIDUAL), 18 (Multiprev), 19 (Multiplus) e 20 (Multimaster).
             </p>
@@ -4710,7 +4679,8 @@ export default function Clientes() {
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
 
       {filialConfirmModal &&
@@ -5029,41 +4999,10 @@ export default function Clientes() {
                     </button>
                   </div>
                 </label>
-                <label className="w-20 flex flex-col gap-1 text-xs font-semibold text-ink/70">
-                  <span>Reajuste %</span>
-                  <input
-                    value={filialCadastroModal.form.reajuste_pct}
-                    onChange={(event) =>
-                      setFilialCadastroModal((prev) =>
-                        prev
-                          ? {
-                              ...prev,
-                              form: {
-                                ...prev.form,
-                                reajuste_pct: sanitizePercentInput(event.target.value),
-                              },
-                            }
-                          : prev,
-                      )
-                    }
-                    onBlur={(event) =>
-                      setFilialCadastroModal((prev) =>
-                        prev
-                          ? {
-                              ...prev,
-                              form: {
-                                ...prev.form,
-                                reajuste_pct: formatPercentInput(event.target.value),
-                              },
-                            }
-                          : prev,
-                      )
-                    }
-                    inputMode="decimal"
-                    placeholder="0,00%"
-                    className="w-full rounded-lg border border-sea/20 bg-white px-2 py-2 text-sm text-ink outline-none focus:border-sea"
-                    />
-                </label>
+                <div className="w-20 flex flex-col gap-1 text-xs font-semibold text-ink/70">
+                  <span>Reajustes</span>
+                  <EmpresaReajusteHistory codigo={filialCadastroModal.form.codigo} empresa={filialCadastroModal.form.empresa} />
+                </div>
                 <label className="w-24 flex flex-col gap-1 text-xs font-semibold text-ink/70">
                   <span>Competencia</span>
                   <input

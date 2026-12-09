@@ -19,6 +19,7 @@ import {
   normalizePerfilVisita,
 } from "../../lib/perfilVisita";
 import { CATEGORIA_OPTIONS } from "../../lib/categorias";
+import EmpresaReajusteHistory from "../EmpresaReajusteHistory";
 
 const formatValue = (value: string | number | null) =>
   value === null || value === "" ? "-" : String(value);
@@ -136,7 +137,7 @@ const FIELDS = [
   { key: "corte", label: "Corte", type: "number" },
   { key: "venc", label: "Venc", type: "number" },
   { key: "valor", label: "Valor", type: "number" },
-  { key: "reajuste_pct", label: "Reajuste %", type: "number" },
+  { key: "reajuste_pct", label: "Histórico de reajustes", type: "number" },
   { key: "competencia", label: "Competencia", type: "text" },
   { key: "cep", label: "CEP", type: "text" },
   { key: "endereco", label: "Endereco", type: "text", wide: true },
@@ -525,7 +526,7 @@ export default function AgendaDrawer({
         corte: formState.corte ? parseNumber(formState.corte) : null,
         venc: formState.venc ? parseNumber(formState.venc) : null,
         valor: row.valor ?? null,
-        reajuste_pct: formState.reajuste_pct ? parseNumber(formState.reajuste_pct) : null,
+        reajuste_pct: displayRow?.reajuste_pct ?? null,
         competencia: formState.competencia ? formatCompetenciaInput(formState.competencia) : null,
         cep: formState.cep.trim() || null,
         endereco: formState.endereco.trim() || null,
@@ -936,6 +937,8 @@ export default function AgendaDrawer({
                       2 ODONTOART PJ INDIVIDUAL, 18 Multiprev, 19 Multiplus, 20 Multimaster
                     </span>
                   </div>
+                ) : field.key === "reajuste_pct" ? (
+                  <EmpresaReajusteHistory codigo={formState.cod_1} empresa={formState.empresa} compact />
                 ) : field.key === "bairro" ? (
                   <input
                     type={field.type}
@@ -1012,6 +1015,8 @@ export default function AgendaDrawer({
                     </button>
                     <span className="text-xs text-ink/70">Ver por plano</span>
                   </div>
+                ) : field.key === "reajuste_pct" ? (
+                  <EmpresaReajusteHistory codigo={displayRow?.cod_1} empresa={displayRow?.empresa} compact />
                 ) : (
                   <span className="text-sm text-ink">
                     {field.type === "date"

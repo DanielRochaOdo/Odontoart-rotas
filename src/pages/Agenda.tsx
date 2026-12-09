@@ -42,6 +42,7 @@ import { compareAgendaRowsByDefaultOrder } from "../lib/agendaOrder";
 import MultiSelectFilter from "../components/agenda/MultiSelectFilter";
 import CategoriaLegendPopover from "../components/agenda/CategoriaLegendPopover";
 import AgendaDrawer from "../components/agenda/AgendaDrawer";
+import EmpresaReajusteHistory from "../components/EmpresaReajusteHistory";
 import { useAuth } from "../context/AuthContext";
 import { onProfilesUpdated } from "../lib/profileEvents";
 import { getActiveLocalActionsForDate, refreshLocalActions, subscribeLocalActions, type LocalAction } from "../lib/localActions";
@@ -169,13 +170,6 @@ const formatVisitBadge = (value: string | null) => {
 const formatCurrency = (value: number | null) => {
   if (value === null || value === undefined) return "-";
   return new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(value);
-};
-
-const roundPercent = (value: number) => Math.round(value * 100) / 100;
-
-const formatPercentDisplay = (value: number | null | undefined) => {
-  if (value === null || value === undefined || !Number.isFinite(value)) return "-";
-  return `${roundPercent(value).toFixed(2).replace(".", ",")}%`;
 };
 
 const formatDateTime = (value: string | null | undefined) => {
@@ -5060,7 +5054,7 @@ export default function Agenda() {
                 ["Corte", detailsModalRow.corte ?? null],
                 ["Venc", detailsModalRow.venc ?? null],
                 ["Valor", null],
-                ["Reajuste %", formatPercentDisplay(detailsModalRow.reajuste_pct)],
+                ["Histórico de reajustes", null],
                 [
                   "Quantidade de vidas",
                   detailsModalRow.vidas_qtde !== null && detailsModalRow.vidas_qtde !== undefined
@@ -5115,8 +5109,8 @@ export default function Agenda() {
                         </button>
                       ) : null}
                     </div>
-                  ) : label === "Reajuste %" ? (
-                    <span>{formatPercentDisplay(detailsModalRow.reajuste_pct)}</span>
+                  ) : label === "Histórico de reajustes" ? (
+                    <EmpresaReajusteHistory codigo={detailsModalRow.cod_1} empresa={detailsModalRow.empresa} compact />
                   ) : label === "Quantidade de vidas" ? (
                     <span>
                       {detailsModalRow.vidas_qtde !== null && detailsModalRow.vidas_qtde !== undefined
