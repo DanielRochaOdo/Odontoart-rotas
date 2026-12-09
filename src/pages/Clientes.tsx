@@ -15,13 +15,11 @@ import {
   fetchClientesByCnpjExact,
   fetchClientesByEnderecoExact,
   fetchClientesPage,
-  fetchClienteHistory,
   updateCliente,
   upsertClientes,
   type ClienteQueueRegistration,
 } from "../lib/clientesApi";
-import { fetchSupervisores } from "../lib/agendaApi";
-import type { ClienteHistoryRow, ClienteRow } from "../types/clientes";
+import type { ClienteRow } from "../types/clientes";
 import {
   PERFIL_VISITA_PRESETS,
   extractCustomTimes,
@@ -43,6 +41,7 @@ import { normalizeSearchText } from "../lib/textNormalize";
 import { CATEGORIA_OPTIONS } from "../lib/categorias";
 import CategoriaLegendPopover from "../components/agenda/CategoriaLegendPopover";
 import EmpresaReajusteHistory from "../components/EmpresaReajusteHistory";
+import EmpresaVisitHistory from "../components/EmpresaVisitHistory";
 
 const formatDate = (value: string | null) => {
   if (!value) return "-";
@@ -50,14 +49,6 @@ const formatDate = (value: string | null) => {
   const date = new Date(isDateOnly ? `${value}T12:00:00` : value);
   if (Number.isNaN(date.getTime())) return value;
   return new Intl.DateTimeFormat("pt-BR").format(date);
-};
-
-const getDateMs = (value: string | null) => {
-  if (!value) return null;
-  const isDateOnly = /^\d{4}-\d{2}-\d{2}$/.test(value);
-  const date = new Date(isDateOnly ? `${value}T12:00:00` : value);
-  if (Number.isNaN(date.getTime())) return null;
-  return date.getTime();
 };
 
 const toDateInput = (value: string | null) => {
@@ -171,9 +162,6 @@ type ClientesViewState = {
   currentPage: number;
   selectedId: string | null;
   isEditing: boolean;
-  historySupervisorId: string;
-  historyDateFrom: string;
-  historyDateTo: string;
   createFlowId: number;
   form: CadastroFormState;
   perfilCreate: ReturnType<typeof buildPerfilState>;
@@ -703,9 +691,6 @@ const getSituacaoCadastroErrorMessage = (situacao: string | null | undefined) =>
   }`;
 };
 
-const normalizeName = (value: string | null) =>
-  normalizeSearchText(value);
-
 const formatPerfilDisplay = (value: string | null) => {
   if (!value) return "Sem perfil";
   const parts = value
@@ -893,9 +878,6 @@ const readClientesViewState = (): ClientesViewState | null => {
           : 1,
       selectedId: typeof parsed.selectedId === "string" ? parsed.selectedId : null,
       isEditing: parsed.isEditing === true,
-      historySupervisorId: typeof parsed.historySupervisorId === "string" ? parsed.historySupervisorId : "all",
-      historyDateFrom: typeof parsed.historyDateFrom === "string" ? parsed.historyDateFrom : "",
-      historyDateTo: typeof parsed.historyDateTo === "string" ? parsed.historyDateTo : "",
       createFlowId:
         typeof parsed.createFlowId === "number" && Number.isInteger(parsed.createFlowId) && parsed.createFlowId >= 0
           ? parsed.createFlowId
@@ -1037,16 +1019,6 @@ export default function Clientes() {
   );
 
   const [selected, setSelected] = useState<ClienteRow | null>(null);
-  const [history, setHistory] = useState<ClienteHistoryRow[]>([]);
-  const [historyLoading, setHistoryLoading] = useState(false);
-  const [historySupervisores, setHistorySupervisores] = useState<
-    { user_id: string; display_name: string | null }[]
-  >([]);
-  const [historySupervisorId, setHistorySupervisorId] = useState<string>(
-    () => initialViewState?.historySupervisorId ?? "all",
-  );
-  const [historyDateFrom, setHistoryDateFrom] = useState(() => initialViewState?.historyDateFrom ?? "");
-  const [historyDateTo, setHistoryDateTo] = useState(() => initialViewState?.historyDateTo ?? "");
   const [selectedId, setSelectedId] = useState<string | null>(() => initialViewState?.selectedId ?? null);
   const pendingEditRestoreRef = useRef<boolean | null>(initialViewState?.isEditing ?? null);
   const skipInitialFilterResetRef = useRef(false);
@@ -1354,9 +1326,6 @@ export default function Clientes() {
       currentPage,
       selectedId,
       isEditing,
-      historySupervisorId,
-      historyDateFrom,
-      historyDateTo,
       createFlowId: createFlowIdRef.current,
       form,
       perfilCreate,
@@ -1375,9 +1344,6 @@ export default function Clientes() {
     filialCadastroModal,
     filialConfirmModal,
     form,
-    historyDateFrom,
-    historyDateTo,
-    historySupervisorId,
     isEditing,
     perfilCreate,
     search,
@@ -1387,27 +1353,10 @@ export default function Clientes() {
   ]);
 
   useEffect(() => {
-    if (!canView) return;
-    let active = true;
-    fetchSupervisores()
-      .then((data) => {
-        if (active) setHistorySupervisores(data);
-      })
-      .catch((err) => {
-      });
-    return () => {
-      active = false;
-    };
-  }, [canView]);
-
-  useEffect(() => {
     if (!selected) return;
     setIsEditing(false);
     setEditPlanoValores([]);
     setDeletePasswordEdit("");
-    setHistorySupervisorId("all");
-    setHistoryDateFrom("");
-    setHistoryDateTo("");
       setEditForm({
         codigo: selected.codigo ?? "",
         cnpj: selected.cnpj ?? "",
@@ -1438,12 +1387,6 @@ export default function Clientes() {
       uf: selected.uf ?? "",
     });
     setPerfilEdit(buildPerfilState(selected.perfil_visita));
-    setHistory([]);
-    setHistoryLoading(true);
-    fetchClienteHistory(selected)
-      .then((data) => setHistory(data))
-      .catch((err) => setError(err instanceof Error ? err.message : "Erro ao carregar historico."))
-      .finally(() => setHistoryLoading(false));
   }, [selected]);
 
   useEffect(() => {
@@ -1470,7 +1413,6 @@ export default function Clientes() {
           pendingEditRestoreRef.current = null;
           setSelectedId(null);
           setSelected(null);
-          setHistory([]);
           setError(null);
           return;
         }
@@ -1493,32 +1435,6 @@ export default function Clientes() {
       document.body.style.overflow = previousBodyOverflow;
     };
   }, [filialModalOpen]);
-
-  const filteredHistory = useMemo(() => {
-    let next = history;
-
-    if (historySupervisorId !== "all") {
-      const supervisor = historySupervisores.find(
-        (item) => item.user_id === historySupervisorId,
-      );
-      const supervisorName = normalizeName(supervisor?.display_name ?? "");
-      if (supervisorName) {
-        next = next.filter((visit) => normalizeName(visit.supervisor) === supervisorName);
-      }
-    }
-
-    const fromMs = historyDateFrom ? getDateMs(historyDateFrom) : null;
-    const toMs = historyDateTo ? getDateMs(historyDateTo) : null;
-    if (fromMs === null && toMs === null) return next;
-
-    return next.filter((visit) => {
-      const visitMs = getDateMs(visit.visit_date);
-      if (visitMs === null) return false;
-      if (fromMs !== null && visitMs < fromMs) return false;
-      if (toMs !== null && visitMs > toMs) return false;
-      return true;
-    });
-  }, [history, historyDateFrom, historyDateTo, historySupervisorId, historySupervisores]);
 
   const isSearching = Boolean(search.trim());
   const displayClientes = clientes;
@@ -4485,88 +4401,7 @@ export default function Clientes() {
               </div>
             )}
 
-            <div className="mt-8 border-t border-mist/40 pt-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <h4 className="font-display text-lg text-ink">Historico de visitas</h4>
-                <div className="flex flex-wrap items-end gap-2">
-                  <label className="flex items-center gap-2 text-xs font-semibold text-ink/70">
-                    Supervisor
-                    <select
-                      value={historySupervisorId}
-                      onChange={(event) => setHistorySupervisorId(event.target.value)}
-                      className="rounded-lg border border-sea/20 bg-white px-2 py-1 text-xs text-ink outline-none focus:border-sea"
-                    >
-                      <option value="all">Todos</option>
-                      {historySupervisores.map((supervisor) => (
-                        <option key={supervisor.user_id} value={supervisor.user_id}>
-                          {supervisor.display_name ?? "Supervisor"}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="flex items-center gap-2 text-xs font-semibold text-ink/70">
-                    De
-                    <input
-                      type="date"
-                      value={historyDateFrom}
-                      onChange={(event) => setHistoryDateFrom(event.target.value)}
-                      className="rounded-lg border border-sea/20 bg-white px-2 py-1 text-xs text-ink outline-none focus:border-sea"
-                    />
-                  </label>
-                  <label className="flex items-center gap-2 text-xs font-semibold text-ink/70">
-                    Ate
-                    <input
-                      type="date"
-                      value={historyDateTo}
-                      onChange={(event) => setHistoryDateTo(event.target.value)}
-                      className="rounded-lg border border-sea/20 bg-white px-2 py-1 text-xs text-ink outline-none focus:border-sea"
-                    />
-                  </label>
-                </div>
-              </div>
-              {historyLoading ? (
-                <p className="mt-2 text-sm text-ink/60">Carregando historico...</p>
-              ) : filteredHistory.length === 0 ? (
-                <p className="mt-2 text-sm text-ink/60">Nenhum historico para este cliente.</p>
-              ) : (
-                <div className="mt-3 space-y-2">
-                  {filteredHistory.map((visit) => (
-                    <div key={visit.id} className="rounded-xl border border-sea/15 bg-white/90 p-3">
-                      <div className="flex items-center justify-between text-sm">
-                        <span className="font-semibold text-ink">
-                          {visit.assigned_to_name ?? visit.assigned_to_user_id ?? "Sem vendedor"}
-                        </span>
-                        <span className="text-xs text-ink/60">
-                          {formatDate(visit.visit_date)}
-                        </span>
-                      </div>
-                      {visit.supervisor ? (
-                        <div className="mt-1 text-xs text-ink/60">
-                          Supervisor: {visit.supervisor}
-                        </div>
-                      ) : null}
-                      <div className="mt-1 text-xs text-ink/60">
-                        {visit.situacao ? `Situacao: ${visit.situacao}` : "Situacao nao informada"}
-                      </div>
-                      {visit.perfil_visita || visit.perfil_visita_opcoes ? (
-                        <div className="mt-1 text-xs text-ink/60">
-                          Perfil:{" "}
-                          {formatPerfilDisplay(visit.perfil_visita ?? visit.perfil_visita_opcoes)}
-                        </div>
-                      ) : null}
-                      {visit.completed_at ? (
-                        <div className="mt-1 text-[11px] text-ink/50">
-                          Concluida em {formatDate(visit.completed_at)}
-                          {typeof visit.completed_vidas === "number"
-                            ? ` â€¢ Vidas: ${visit.completed_vidas}`
-                            : ""}
-                        </div>
-                      ) : null}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
+            <EmpresaVisitHistory key={selected.id} empresa={selected} formatPerfil={formatPerfilDisplay} />
           </div>
         </div>
       )}

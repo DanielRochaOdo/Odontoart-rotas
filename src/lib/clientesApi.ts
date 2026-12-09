@@ -268,7 +268,7 @@ export const upsertClientes = async (
   }));
 };
 
-export const fetchClienteHistory = async (cliente: ClienteRow) => {
+export const fetchClienteHistory = async (cliente: Pick<ClienteRow, "id">) => {
   const result = await getNativeApi<{ history: ClienteHistoryRow[] }>(
     `/api/empresas/${encodeURIComponent(cliente.id)}/history`,
   );

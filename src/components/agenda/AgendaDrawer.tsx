@@ -20,6 +20,7 @@ import {
 } from "../../lib/perfilVisita";
 import { CATEGORIA_OPTIONS } from "../../lib/categorias";
 import EmpresaReajusteHistory from "../EmpresaReajusteHistory";
+import EmpresaVisitHistory from "../EmpresaVisitHistory";
 
 const formatValue = (value: string | number | null) =>
   value === null || value === "" ? "-" : String(value);
@@ -1088,6 +1089,7 @@ export default function AgendaDrawer({
             </div>
           </div>
         )}
+        <EmpresaVisitHistory key={row.id} empresa={row} formatPerfil={formatPerfilDisplay} />
       </div>
       {regraVisitaModal?.open && (
         <div className="fixed inset-0 z-[9050] flex items-start justify-center overflow-y-auto px-4 pt-6">
