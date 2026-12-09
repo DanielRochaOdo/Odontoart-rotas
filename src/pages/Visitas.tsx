@@ -8,6 +8,7 @@ import {
   ChevronLeft,
   ChevronRight,
   DollarSign,
+  Download,
   Eye,
   GripVertical,
   Lock,
@@ -46,6 +47,7 @@ import {
   type OdontoartPlanoValor,
 } from "../lib/odontoartEmpresaApi";
 import { normalizeSearchText } from "../lib/textNormalize";
+import { downloadAgendaRouteJpegs, type AgendaRouteStop } from "../lib/agendaRouteJpeg";
 import {
   PERFIL_VISITA_PRESETS,
   extractCustomTimes,
@@ -98,6 +100,7 @@ type VisitRow = {
       contato: string | null;
       instructions?: string | null;
       endereco: string | null;
+      cep: string | null;
       complemento?: string | null;
       bairro: string | null;
       cidade: string | null;
@@ -483,6 +486,8 @@ export default function Visitas() {
   const [selectedDate, setSelectedDate] = useState<Date | null>(new Date());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [downloadingRoutes, setDownloadingRoutes] = useState(false);
+  const [routeDownloadError, setRouteDownloadError] = useState<string | null>(null);
   const [visits, setVisits] = useState<VisitRow[]>([]);
   const [vendors, setVendors] = useState<VendorOption[]>([]);
   const [vendorsLoaded, setVendorsLoaded] = useState(false);
@@ -1780,6 +1785,63 @@ export default function Visitas() {
         return a[0].localeCompare(b[0], "pt-BR");
       });
   }, [selectedVisitsDayScoped, vendorById]);
+  const downloadableVisits = groupedBySeller.flatMap(([, items]) =>
+    items.filter((item) => !isSupervisorVisitType(item.visit_type)),
+  );
+  const routeDownloadDisabled = downloadingRoutes || loading || !vendorsLoaded || !selectedDate ||
+    Boolean(error || dayDetailsErrorByDate[selectedDateKey] || hasUpdatesAvailable ||
+      routeOrderEditVendor || routeOrderSavingVendor || savingId || removingId || addVendorsSaving) ||
+    dayDetailsLoadingDateKey === selectedDateKey || downloadableVisits.length === 0;
+
+  const handleDownloadRoutes = async (visitsToDownload: VisitRow[]) => {
+    if (!canManage || routeDownloadDisabled || !selectedDate || visitsToDownload.length === 0) return;
+    setDownloadingRoutes(true);
+    setRouteDownloadError(null);
+    try {
+      const stops: AgendaRouteStop[] = visitsToDownload.map((visit) => {
+        const company = visit.agenda;
+        if (!company) throw new Error(`A visita ${visit.id} está sem os dados da empresa. Atualize a Agenda antes de baixar.`);
+        const text = (value: string | null | undefined) => value?.trim() || "Não informado";
+        const address = [
+          company.endereco?.trim() || "Logradouro não informado",
+          company.complemento?.trim(),
+          company.bairro?.trim() || "Bairro não informado",
+          `${company.cidade?.trim() || "Cidade não informada"} / ${company.uf?.trim() || "UF não informada"}`,
+          `CEP: ${text(company.cep)}`,
+        ].filter(Boolean).join(" · ");
+        const details: AgendaRouteStop["details"] = [
+          ["Código", text(company.cod_1)],
+          ["Situação", text(company.situacao)],
+          ["Pessoa de contato", text(company.pessoa)],
+          ["Contato", text(company.contato)],
+          ["Perfil da visita", text(visit.perfil_visita ?? visit.perfil_visita_opcoes ?? company.perfil_visita)],
+          ["Regra da visita", text(company.regra_visita_observacao)],
+          ["Status da visita", visit.no_visit_reason ? "Não realizada" : isVisitRegistered(visit) ? "Registrada" : "Pendente"],
+        ];
+        if (company.nome_fantasia?.trim()) details.push(["Nome fantasia", company.nome_fantasia]);
+        if (company.categoria?.trim()) details.push(["Categoria", company.categoria]);
+        if (visit.visit_time) details.push(["Horário", visit.visit_time.slice(0, 5)]);
+        if (visit.instructions?.trim()) details.push(["Instruções", visit.instructions]);
+        if (visit.completed_vidas !== null) details.push(["Vidas", String(visit.completed_vidas)]);
+        if (visit.no_visit_reason) details.push(["Motivo", visit.no_visit_reason]);
+        if (visit.no_visit_observation?.trim()) details.push(["Observação", visit.no_visit_observation]);
+        return {
+          sellerId: visit.assigned_to_user_id ?? "",
+          sellerName: visit.assigned_to_name ?? vendorById.get(visit.assigned_to_user_id ?? "")?.display_name ?? "",
+          companyName: text(company.empresa),
+          address,
+          details,
+        };
+      });
+      await downloadAgendaRouteJpegs(stops, format(selectedDate, "dd/MM/yyyy"));
+    } catch (err) {
+      console.error("AGENDA_ROUTE_JPEG_ERROR", { date: selectedDateKey, visitIds: visitsToDownload.map((visit) => visit.id), error: err });
+      setRouteDownloadError(err instanceof Error ? err.message : "Não foi possível baixar as rotas em JPEG.");
+    } finally {
+      setDownloadingRoutes(false);
+    }
+  };
+
   const releasedVendorIdSet = useMemo(
     () => new Set(releasedVendorIdsForDate),
     [releasedVendorIdsForDate],
@@ -2980,11 +3042,33 @@ export default function Visitas() {
 
           <section className="rotas-visitas-v2-panel min-w-0 rounded-2xl border border-sea/15 bg-white/95 p-3 shadow-card md:p-4">
             <div className="flex items-center justify-between gap-2">
-              <h3 className="min-w-0 font-display text-lg text-ink">Visitas do dia</h3>
+              <div className="flex min-w-0 items-center gap-2">
+                <h3 className="min-w-0 font-display text-lg text-ink">Visitas do dia</h3>
+                {canManage && (
+                  <button
+                    type="button"
+                    onClick={() => void handleDownloadRoutes(downloadableVisits)}
+                    disabled={routeDownloadDisabled}
+                    aria-label="Baixar rotas dos vendedores em JPEG"
+                    aria-busy={downloadingRoutes}
+                    title={hasUpdatesAvailable
+                      ? "Atualize a Agenda antes de baixar as rotas"
+                      : routeOrderEditVendor
+                        ? "Salve a ordem das rotas antes de baixar"
+                        : "Baixar um JPEG por vendedor da data e dos filtros selecionados"}
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-sea/30 bg-sea/10 text-sea hover:border-sea hover:bg-sea/20 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    {downloadingRoutes ? <LoaderCircle size={16} className="animate-spin" /> : <Download size={16} />}
+                  </button>
+                )}
+              </div>
               <span className="shrink-0 text-xs text-ink/60">
                 {selectedDate ? format(selectedDate, "dd/MM/yyyy") : "Selecione uma data"}
               </span>
             </div>
+
+            {downloadingRoutes && <p role="status" className="mt-3 text-sm text-ink/70">Gerando os cards dos vendedores...</p>}
+            {routeDownloadError && <p role="alert" className="mt-3 text-sm text-red-500">{routeDownloadError}</p>}
 
             {groupedBySeller.length === 0 ? (
               dayDetailsLoadingDateKey === selectedDateKey && (monthSummaryCounts.get(selectedDateKey) ?? 0) > 0 ? (
@@ -2999,6 +3083,7 @@ export default function Visitas() {
                 {groupedBySeller.map(([seller, items]) => {
                   const isExpanded = expandedVendor === seller;
                   const hasSupervisorGroup = items.some((item) => isSupervisorVisitType(item.visit_type));
+                  const sellerDownloadableVisits = items.filter((item) => !isSupervisorVisitType(item.visit_type));
                   const completedCompanies = items.filter((item) => isVisitRegistered(item)).length;
                   const totalCompanies = items.length;
                   const allCompleted = totalCompanies > 0 && completedCompanies === totalCompanies;
@@ -3057,6 +3142,22 @@ export default function Visitas() {
                               )}
                             </button>
                           ) : null}
+                          {canManage && sellerDownloadableVisits.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => void handleDownloadRoutes(sellerDownloadableVisits)}
+                              disabled={routeDownloadDisabled}
+                              title={hasUpdatesAvailable
+                                ? "Atualize a Agenda antes de baixar as rotas"
+                                : routeOrderEditVendor
+                                  ? "Salve a ordem das rotas antes de baixar"
+                                  : `Baixar rota de ${seller} em JPEG`}
+                              aria-label={`Baixar rota de ${seller} em JPEG`}
+                              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-sea/30 bg-sea/10 text-sea hover:border-sea hover:bg-sea/20 disabled:cursor-not-allowed disabled:opacity-40"
+                            >
+                              <Download size={12} />
+                            </button>
+                          )}
                           {hasSupervisorGroup ? (
                             <span className="inline-flex rounded-full border border-violet-300 bg-violet-100 px-2 py-0.5 text-[10px] font-semibold text-violet-700 dark:border-violet-400/60 dark:bg-violet-500/20 dark:text-violet-200">
                               Supervisor

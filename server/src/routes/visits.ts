@@ -489,7 +489,7 @@ export const registerVisitRoutes = (app: FastifyInstance, database: Pool) => {
                      'situacao', e.situacao, 'categoria', e.categoria,
                      'regra_visita_observacao', e.regra_visita_observacao,
                      'endereco', e.endereco, 'bairro', e.bairro,
-                     'cidade', e.cidade, 'uf', e.uf
+                     'cidade', e.cidade, 'uf', e.uf, 'cep', e.cep
                    ) END AS cliente,
                    CASE WHEN e.id IS NULL THEN NULL ELSE jsonb_build_object(
                      'id', e.id, 'empresa', e.empresa, 'nome_fantasia', e.nome_fantasia,
@@ -498,7 +498,7 @@ export const registerVisitRoutes = (app: FastifyInstance, database: Pool) => {
                      'obs_contrato_1', e.obs_comercial, 'pessoa', e.pessoa,
                      'contato', e.contato, 'instructions', NULL,
                      'endereco', e.endereco, 'complemento', e.complemento,
-                     'bairro', e.bairro, 'cidade', e.cidade, 'uf', e.uf,
+                     'bairro', e.bairro, 'cidade', e.cidade, 'uf', e.uf, 'cep', e.cep,
                      'situacao', e.situacao, 'categoria', e.categoria,
                      'regra_visita_observacao', e.regra_visita_observacao,
                      'perfil_visita', e.perfil_visita, 'supervisor', NULL

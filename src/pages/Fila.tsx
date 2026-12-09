@@ -145,6 +145,7 @@ export default function Fila() {
 
   const runMaintenance = useCallback(async (options?: { reconcileByCode?: string | null }) => {
     if (!canManage) return;
+    if (import.meta.env.DEV) return;
     const codigo = options?.reconcileByCode?.trim();
     if (codigo) await reconcileFilaEmpresaByCodigo(codigo);
     await generateFilaCountdownEvents();

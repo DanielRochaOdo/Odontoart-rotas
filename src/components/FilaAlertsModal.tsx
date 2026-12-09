@@ -97,7 +97,7 @@ function FilaAlertsForUser() {
     const stop = startActivePolling(async () => {
       setLoading(true);
       try {
-        if (Date.now() - lastCountdownGenerationAt.current >= 10 * 60_000) {
+        if (!import.meta.env.DEV && Date.now() - lastCountdownGenerationAt.current >= 10 * 60_000) {
           await generateFilaCountdownEvents();
           lastCountdownGenerationAt.current = Date.now();
         }
@@ -179,9 +179,9 @@ function FilaAlertsForUser() {
               }
             }}
             className="rounded-xl border border-sea/30 bg-sea px-4 py-2 text-sm font-semibold text-white hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-60"
-            disabled={acknowledging || loading}
+            disabled={import.meta.env.DEV || acknowledging || loading}
           >
-            {acknowledging ? "Confirmando..." : `OK (${notifications.length})`}
+            {import.meta.env.DEV ? "Preview (somente leitura)" : acknowledging ? "Confirmando..." : `OK (${notifications.length})`}
           </button>
         </div>
       </div>
