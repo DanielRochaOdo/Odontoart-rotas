@@ -12,7 +12,9 @@
 
 `GET /api/kpi/monthly-dashboard?competence=YYYY-MM-01` exige sessão autenticada com acesso ao KPI (admin, supervisor ou assistente). Uma única consulta SQL retorna os códigos daquele mês e os agregados dos 12 meses terminando na referência selecionada.
 
-Os cards, detalhes, tabela e exportação usam o mesmo mês. Os gráficos de status contam códigos únicos por mês; entradas e saídas são somadas entre códigos únicos da competência. Nenhuma soma considera filiais como códigos adicionais. Meses sem registros retornam null, enquanto um mês consultado sem movimentação retorna zero.
+Os cards, detalhes, tabela e a aba `kpi` do Excel usam o mês selecionado. Os três gráficos anuais (status, vidas ativas e entradas x saídas) usam janeiro a dezembro do ano vigente em America/Fortaleza, independentemente desse filtro. Para isso, a tela consulta separadamente a referência dezembro do ano vigente, usando a API existente. Alterar ou limpar o filtro mensal não recarrega nem remove os gráficos anuais. Uma nova sincronização atualiza ambas as consultas. A aba `historico_mensal` do Excel acompanha os gráficos anuais.
+
+Os gráficos de status contam códigos únicos por mês; entradas e saídas são somadas entre códigos únicos da competência. Nenhuma soma considera filiais como códigos adicionais. Meses sem registros retornam null, enquanto um mês consultado sem movimentação retorna zero.
 
 O gráfico de vidas ativas usa `received_value.associado_total` dos itens das execuções concluídas com sucesso. Para cada mês de registro (America/Fortaleza), utiliza a última execução completa com todos os códigos e valores válidos. O total soma uma vez cada código. A data dessa leitura aparece no tooltip. Execuções incompletas, com falhas ou sem valores válidos não substituem uma leitura completa. Leituras que atravessam a virada do mês não são tratadas como uma carteira mensal completa.
 

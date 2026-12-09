@@ -62,7 +62,7 @@ function MonthlyLineChart({ title, description, data, series, showLegend = true,
   );
 }
 
-export default function KpiMonthlyCharts({ data }: { data: KpiMonthSummary[] }) {
+export default function KpiMonthlyCharts({ data, year }: { data: KpiMonthSummary[]; year: string }) {
   const rows: ChartRow[] = data.map(row => {
     const [year, month] = row.competencia.split("-");
     const label = months[Number(month) - 1];
@@ -70,12 +70,12 @@ export default function KpiMonthlyCharts({ data }: { data: KpiMonthSummary[] }) 
   });
   return (
     <div className="mt-3 grid min-w-0 gap-3 xl:grid-cols-2">
-      <MonthlyLineChart title="Evolução mensal por status" description="Quantidade de códigos únicos em cada status nos últimos 12 meses." data={rows} series={statusSeries} />
-      <MonthlyLineChart title="Total de vidas ativas — últimos 12 meses" description="Última leitura completa registrada em cada mês, por código único. Meses sem leitura ficam sem dados." data={rows}
+      <MonthlyLineChart title="Evolução mensal por status" description={`Quantidade de códigos únicos em cada status, de janeiro a dezembro de ${year}.`} data={rows} series={statusSeries} />
+      <MonthlyLineChart title={`Total de vidas ativas — ${year}`} description="Última leitura completa registrada em cada mês, por código único. Meses sem leitura ficam sem dados." data={rows}
         series={[{ key: "total_vidas", name: "Vidas ativas", color: "#1f4e94" }]} showLegend={false} fromZero={false} />
       <section className="rotas-kpi-v2-chart min-w-0 rounded-xl border border-sea/15 p-4 xl:col-span-2" aria-label="Entradas x saídas por mês">
         <h4 className="text-sm font-semibold text-ink">Entradas x saídas por mês</h4>
-        <p className="mb-3 mt-1 text-[11px] text-ink/60">Movimentações de cada mês, sem somar sincronizações repetidas.</p>
+        <p className="mb-3 mt-1 text-[11px] text-ink/60">Movimentações de janeiro a dezembro de {year}, sem somar sincronizações repetidas.</p>
         {rows.some(row => row.codigos > 0) ? <div className="overflow-x-auto rounded-lg bg-black p-2" tabIndex={0} aria-label="Gráfico de entradas e saídas por mês"><div className="min-w-[640px]">
           <ResponsiveContainer width="100%" height={390}>
             <BarChart data={rows} margin={{ top: 12, right: 18, bottom: 8, left: 4 }} accessibilityLayer>

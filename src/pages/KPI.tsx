@@ -5,9 +5,8 @@ import { createPortal } from "react-dom";
 import { useAuth } from "../context/AuthContext";
 import { formatDateBr, formatDateTimeBr } from "../lib/dateFormat";
 import KpiMonthlyCharts from "../components/KpiMonthlyCharts";
+import { useKpiMonthlyDashboard } from "../hooks/useKpiMonthlyDashboard";
 import {
-  fetchKpiMonthlyDashboard,
-  type KpiMonthlyDashboard,
   fetchLatestKpiSyncRun,
   startKpiSync,
   stopKpiSync as stopNativeKpiSync,
@@ -50,6 +49,7 @@ const DONUT_SIZE = 160;
 const DONUT_STROKE = 22;
 const DONUT_RADIUS = (DONUT_SIZE - DONUT_STROKE) / 2;
 const DONUT_CIRCUMFERENCE = 2 * Math.PI * DONUT_RADIUS;
+const chartYearFormatter = new Intl.DateTimeFormat("en-US", { year: "numeric", timeZone: "America/Fortaleza" });
 
 const toLocalIsoDate = (date: Date) =>
   `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
@@ -256,10 +256,15 @@ export default function KPI() {
   const [syncError, setSyncError] = useState<string | null>(null);
   const [syncRunBanner, setSyncRunBanner] = useState<SyncRunBanner>(null);
   const [selectedMonth, setSelectedMonth] = useState(defaultPeriod.start.slice(0, 7));
-  const [dashboard, setDashboard] = useState<(KpiMonthlyDashboard & { month: string }) | null>(null);
-  const [dashboardLoading, setDashboardLoading] = useState(true);
-  const [dashboardError, setDashboardError] = useState<string | null>(null);
-  const monthData = dashboard?.month === selectedMonth ? dashboard : null;
+  const chartYear = chartYearFormatter.format(new Date());
+  const { data: monthData, loading: dashboardLoading, error: dashboardError } = useKpiMonthlyDashboard(
+    selectedMonth ? `${selectedMonth}-01` : "", canAccess, syncRunBanner,
+  );
+  // The existing API returns the 12 months ending at competence. December
+  // therefore supplies January–December independently of the monthly filter.
+  const { data: annualData, loading: annualLoading, error: annualError } = useKpiMonthlyDashboard(
+    `${chartYear}-12-01`, canAccess, syncRunBanner,
+  );
   const selectedSummary = monthData?.months.find(row => row.competencia === `${selectedMonth}-01`);
   const selectedMonthLabel = selectedMonth
     ? new Intl.DateTimeFormat("pt-BR", { month: "long", year: "numeric" }).format(new Date(`${selectedMonth}-01T12:00:00`))
@@ -538,6 +543,7 @@ export default function KPI() {
     setExportError(null);
     setExportingExcel(true);
     try {
+      if (!annualData) throw new Error("Aguarde o carregamento dos gráficos anuais para exportar.");
       const XLSX = await import("xlsx");
       const workbook = XLSX.utils.book_new();
       const rows = filteredCodeRows.map((row) => ({
@@ -551,7 +557,7 @@ export default function KPI() {
       }));
       const sheet = XLSX.utils.json_to_sheet(rows);
       XLSX.utils.book_append_sheet(workbook, sheet, "kpi");
-      XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(monthData?.months ?? []), "historico_mensal");
+      XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(annualData.months), "historico_mensal");
       XLSX.writeFile(workbook, `kpi_${selectedMonth}.xlsx`);
     } catch (error) {
       console.error("KPI_EXCEL_EXPORT_ERROR", { month: selectedMonth, error });
@@ -763,22 +769,6 @@ export default function KPI() {
     };
   }, [canAccess]);
 
-  useEffect(() => {
-    if (!canAccess) return;
-    let cancelled = false;
-    setDashboardLoading(true);
-    setDashboardError(null);
-    setDashboard(null);
-    if (!selectedMonth) {
-      setDashboardLoading(false);
-      return;
-    }
-    void fetchKpiMonthlyDashboard(`${selectedMonth}-01`)
-      .then(data => { if (!cancelled) setDashboard({ ...data, month: selectedMonth }); })
-      .catch(error => { if (!cancelled) setDashboardError(error instanceof Error ? error.message : String(error)); })
-      .finally(() => { if (!cancelled) setDashboardLoading(false); });
-    return () => { cancelled = true; };
-  }, [canAccess, selectedMonth, syncRunBanner?.id, syncRunBanner?.status, syncRunBanner?.finished_at]);
   if (!canAccess) {
     return (
       <div className="glass-pane rounded-2xl p-4 text-sm text-ink/70 md:p-6">
@@ -827,7 +817,7 @@ export default function KPI() {
           <button
             type="button"
             onClick={exportKpiPdf}
-            disabled={exportingPdf || dashboardLoading || !monthData}
+            disabled={exportingPdf || dashboardLoading || !monthData || annualLoading || !annualData}
             data-pdf-exclude="true"
             className="rounded-lg border border-sea/30 bg-white px-3 py-2 text-xs font-semibold text-ink/70 hover:border-sea hover:text-sea disabled:opacity-60 print:hidden"
           >
@@ -836,7 +826,7 @@ export default function KPI() {
           <button
             type="button"
             onClick={exportKpiExcel}
-            disabled={exportingExcel || dashboardLoading || !monthData}
+            disabled={exportingExcel || dashboardLoading || !monthData || annualLoading || !annualData}
             className="rounded-lg border border-sea/30 bg-white px-3 py-2 text-xs font-semibold text-ink/70 hover:border-sea hover:text-sea print:hidden"
           >
             {exportingExcel ? "Gerando Excel..." : "Exportar Excel"}
@@ -900,7 +890,7 @@ export default function KPI() {
           Mês de referência
           <input type="month" value={selectedMonth} onChange={event => { setSelectedMonth(event.target.value); setKpiCardDetailModal(null); }} className="rounded-lg border border-sea/20 px-3 py-2" />
         </label>
-        <p className="text-xs text-ink/60">Cards e empresas do mês selecionado. Gráficos mensais dos 12 meses até essa referência.</p>
+        <p className="text-xs text-ink/60">O filtro atualiza os indicadores e empresas do mês. Os três gráficos anuais mostram janeiro a dezembro de {chartYear}.</p>
       </div>
       {dashboardLoading ? <p role="status" className="text-sm text-ink/60">Carregando indicadores mensais...</p> : null}
       {dashboardError ? <p role="alert" className="text-sm text-red-600">Não foi possível carregar os indicadores: {dashboardError}</p> : null}
@@ -1043,8 +1033,17 @@ export default function KPI() {
           />
         </div>
 
-        <KpiMonthlyCharts data={monthData.months} />
+      </section>
+      ) : null}
 
+      <section className="rotas-kpi-v2-main rounded-2xl border border-sea/20 bg-sand/30 p-3 md:p-4" aria-label={`Gráficos anuais de ${chartYear}`}>
+        {annualLoading ? <p role="status" className="text-sm text-ink/60">Carregando gráficos de {chartYear}...</p> : null}
+        {annualError ? <p role="alert" className="text-sm text-red-600">Não foi possível carregar os gráficos anuais: {annualError}</p> : null}
+        {annualData ? <KpiMonthlyCharts data={annualData.months} year={chartYear} /> : null}
+      </section>
+
+      {monthData ? (
+      <section className="rotas-kpi-v2-main rounded-2xl border border-sea/20 bg-sand/30 p-3 md:p-4" aria-label="Empresas do mês selecionado">
         <div className="rotas-kpi-v2-chart-note mt-3 rounded-xl border border-sea/20 bg-white px-3 py-2 text-[11px] text-ink dark:border-slate-700 dark:bg-slate-900/70 dark:text-slate-200">
           <span className="font-semibold text-ink dark:text-slate-100">Referência dos indicadores:</span>{" "}
           {selectedMonthLabel}. Cada código aparece uma única vez por mês. Uma nova consulta substitui os valores anteriores do mesmo mês.
