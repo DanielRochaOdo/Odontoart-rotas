@@ -25,6 +25,7 @@ import { useAutoFormDraftPersistence } from "../hooks/useAutoFormDraftPersistenc
 import { useLocalStorageState } from "../hooks/useLocalStorageState";
 import FilaAlertsModal from "../components/FilaAlertsModal";
 import NotificationsBell from "../components/notifications/NotificationsBell";
+import VendorMobileNavigation from "../components/VendorMobileNavigation";
 
 type NavItem = {
   label: string;
@@ -110,7 +111,7 @@ export default function AppLayout() {
   const isDarkTheme = theme === "dark";
 
   return (
-    <div className="min-h-screen bg-hero-gradient overflow-x-hidden text-ink">
+    <div className={["min-h-screen bg-hero-gradient overflow-x-hidden text-ink", isVendor ? "vendor-mobile-layout" : ""].join(" ")}>
       <div className="md:hidden">
         <div className="rotas-sidebar-v2-mobile-bar flex items-center justify-between border-b border-sea/15 bg-white/90 px-4 py-3 shadow-sm">
           <div className="flex items-center gap-2">
@@ -122,15 +123,17 @@ export default function AppLayout() {
               <h1 className="font-display text-base text-ink">Agenda+</h1>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() => setMobileMenuOpen(true)}
-            className="rotas-sidebar-v2-toggle rounded-full border border-sea/20 bg-white/80 p-2 text-sea hover:border-sea"
-            aria-expanded={mobileMenuOpen}
-            aria-label="Abrir menu"
-          >
-            <Menu size={18} />
-          </button>
+          {!isVendor && (
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              className="rotas-sidebar-v2-toggle rounded-full border border-sea/20 bg-white/80 p-2 text-sea hover:border-sea"
+              aria-expanded={mobileMenuOpen}
+              aria-label="Abrir menu"
+            >
+              <Menu size={18} />
+            </button>
+          )}
           <NotificationsBell />
         </div>
         <div className="px-4 pt-3">
@@ -429,7 +432,7 @@ export default function AppLayout() {
         </main>
       </div>
 
-      {mobileMenuOpen && (
+      {mobileMenuOpen && !isVendor && (
         <div className="fixed inset-0 z-50 md:hidden">
           <button
             type="button"
@@ -571,6 +574,14 @@ export default function AppLayout() {
             </div>
           </div>
         </div>
+      )}
+      {isVendor && (
+        <VendorMobileNavigation
+          items={visibleNavItems.filter((item) => ["/dashboard", "/visitas", "/aceite-digital"].includes(item.to))}
+          theme={theme}
+          onToggleTheme={() => setTheme((prev) => prev === "dark" ? "light" : "dark")}
+          onSignOut={signOut}
+        />
       )}
       <FilaAlertsModal />
     </div>
