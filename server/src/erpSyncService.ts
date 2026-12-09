@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import type { Pool, PoolClient } from "pg";
 import { withTransaction, withRepeatableReadTransaction } from "./transaction.js";
-import { erpAddressFields, normalizeErpSyncValue, parseErpSyncCodes, prepareErpCompany, type ErpSyncField } from "./erpSyncDomain.js";
+import { erpUnitFields, normalizeErpSyncValue, parseErpSyncCodes, prepareErpCompany, type ErpSyncField } from "./erpSyncDomain.js";
 import type { OdontoartReajuste } from "./erpPlans.js";
 import type { SyncItemDetails, SyncRun, SyncScope, SyncStartRequest } from "./erpSyncTypes.js";
 
@@ -134,19 +134,28 @@ export const applySyncItem = async (db: Pool, item: SyncWorkItem, payload: unkno
   return withTransaction(db, async (client) => {
     const claim = await client.query(`SELECT id FROM public.erp_sync_run_items WHERE id = $1::uuid AND status = 'processing' FOR UPDATE`, [item.id]);
     if (claim.rowCount !== 1) throw new Error(`Sync item ${item.id} is no longer processing`);
-    const rows = await client.query<Record<string, unknown>>(`SELECT * FROM public.empresas WHERE id = ANY($1::uuid[]) AND btrim(codigo) = $2 AND deleted_at IS NULL ORDER BY id FOR UPDATE`, [item.company_ids, item.codigo]);
+    // Legacy units may have empty Obs and distinct names as their only local
+    // identity. Read the entire current group to recognize shared codes, but
+    // only update IDs captured at the start of this run.
+    const linked = await client.query<Record<string, unknown>>(`SELECT * FROM public.empresas WHERE btrim(codigo) = $1 AND deleted_at IS NULL ORDER BY id FOR UPDATE`, [item.codigo]);
+    const selectedIds = new Set(item.company_ids);
+    const rows = linked.rows.filter((row) => selectedIds.has(String(row.id)));
+    const sharedCode = item.company_ids.length > 1 || linked.rows.length > 1;
     const details: SyncItemDetails = { companies: [], history: [], history_changes: [], warnings: prepared ? [...prepared.warnings] : [] };
     let updated = 0;
-    let status: string = !rows.rows.length ? "local_not_found" : !prepared ? "erp_not_found" : "no_changes";
-    if (rows.rows.length && prepared) {
-      if (rows.rows.length !== item.company_ids.length) details.warnings.push("Alguns cadastros foram excluídos ou tiveram o código alterado após o início; esses cadastros foram preservados.");
-      for (const row of rows.rows) {
+    let status: string = !rows.length ? "local_not_found" : !prepared ? "erp_not_found" : "no_changes";
+    if (rows.length && prepared) {
+      if (rows.length !== item.company_ids.length) details.warnings.push("Alguns cadastros foram excluídos ou tiveram o código alterado após o início; esses cadastros foram preservados.");
+      if (sharedCode) details.warnings.push("Código compartilhado: nomes e endereços próprios das unidades foram preservados.");
+      for (const row of rows) {
         const branch = typeof row.obs === "string" && Boolean(row.obs.trim());
+        const preserveUnit = sharedCode || branch;
+        if (branch && !sharedCode) details.warnings.push("Filial: nome e endereço próprios foram preservados.");
         const changes = (Object.keys(prepared.updates) as ErpSyncField[])
-          .filter((field) => !branch || !(erpAddressFields as readonly string[]).includes(field))
+          .filter((field) => !preserveUnit || !(erpUnitFields as readonly string[]).includes(field))
           .map((field) => ({ field, before: normalizeErpSyncValue(field, row[field]), after: prepared.updates[field]! }))
           .filter((change) => change.before !== change.after);
-        details.companies.push({ id: String(row.id), name: branch ? String(row.obs) : typeof row.empresa === "string" ? row.empresa : null, is_branch: branch, changes });
+        details.companies.push({ id: String(row.id), name: typeof row.empresa === "string" ? row.empresa : null, is_branch: branch, changes });
         if (!changes.length) continue;
         const assignments = changes.map((change, index) => `"${change.field}" = $${index + 1}`).join(", ");
         const result = await client.query<{ data: unknown }>(`UPDATE public.empresas SET ${assignments}, updated_at = now() WHERE id = $${changes.length + 1}::uuid RETURNING to_jsonb(empresas) AS data`, [...changes.map((change) => change.after), row.id]);
@@ -169,7 +178,7 @@ export const applySyncItem = async (db: Pool, item: SyncWorkItem, payload: unkno
       if (updated || details.history_changes.length) status = "updated";
     }
     const error = status === "erp_not_found" ? "ERP não retornou a empresa para este código." : status === "local_not_found" ? "Nenhum cadastro ativo com esse código permanece na seleção." : null;
-    await client.query(`UPDATE public.erp_sync_run_items SET status = $2, updated_companies = $3, changed_adjustments = $4, details = $5::jsonb, error_message = $6, warning_count = $7, finished_at = now() WHERE id = $1::uuid`, [item.id, status, updated, details.history_changes.length, prepared && rows.rows.length ? JSON.stringify(details) : null, error, prepared && rows.rows.length ? details.warnings.length : 0]);
+    await client.query(`UPDATE public.erp_sync_run_items SET status = $2, updated_companies = $3, changed_adjustments = $4, details = $5::jsonb, error_message = $6, warning_count = $7, finished_at = now() WHERE id = $1::uuid`, [item.id, status, updated, details.history_changes.length, prepared && rows.length ? JSON.stringify(details) : null, error, prepared && rows.length ? details.warnings.length : 0]);
     await writeSyncLog(client, item.requested_by, "code", error ? "error" : "success", { run_id: item.run_id, codigo: item.codigo, status, updated_companies: updated, changed_adjustments: details.history_changes.length });
     await finishRun(client, item.run_id);
     return status;

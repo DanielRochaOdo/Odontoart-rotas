@@ -151,11 +151,11 @@ function SyncContent() {
 
 function SyncRules() {
   const rules = [
-    ["Dados compartilhados pelo código", "CNPJ, empresa, grupo, observação comercial, corte, vencimento, valor cadastral e situação.", true],
+    ["Dados compartilhados pelo código", "CNPJ, grupo, observação comercial, corte, vencimento, valor cadastral e situação.", true],
     ["Vidas Qtde.", "Total de associados (AssociadoTotal), seguindo a mesma referência do KPI.", true],
     ["Histórico de reajustes", "Planos 2, 18, 19 e 20. Novos registros e alterações, compartilhados entre matriz e filiais.", true],
-    ["Endereço da matriz", "Endereço, complemento, bairro, cidade, UF e CEP informados pelo ERP.", true],
-    ["Endereço de cada filial", "Endereço, complemento, bairro, cidade, UF e CEP específicos da unidade.", false],
+    ["Nome e endereço de cadastro único", "Empresa, endereço, complemento, bairro, cidade, UF e CEP do ERP, quando o código possui um único cadastro ativo sem identificação de filial.", true],
+    ["Identificação e endereço das unidades", "Em códigos compartilhados e filiais, cada cadastro mantém seu nome, nome fantasia, observação, endereço, complemento, bairro, cidade, UF e CEP, inclusive com Obs vazia.", false],
     ["Informações operacionais", "Pessoa, contato, observação da filial, perfil, regras, responsáveis e histórico de visitas. Categoria continua seguindo o KPI.", false],
   ] as const;
   return <div className="sync-stack"><section className="sync-panel sync-stack"><div><h3>O que será atualizado</h3><p>Regras para empresas e filiais com o mesmo código ERP.</p></div>{rules.map(([title, description, update]) => <div className="sync-rule-row" key={title}>{update ? <RefreshCw size={19} /> : <ShieldCheck size={19} />}<div><strong>{title}</strong><p>{description}</p></div><span className={`sync-badge ${update ? "sync-success" : "sync-neutral"}`}>{update ? "Atualizar" : "Preservar"}</span></div>)}</section><section className="sync-panel"><h3>Somente mudanças reais</h3><p>Dados iguais permanecem como estão. Campos ausentes ou vazios são preservados e informados nos detalhes. Respostas inválidas e falhas aparecem no relatório. Reajustes ausentes na resposta não são excluídos.</p><p>A execução considera os cadastros ativos no momento do início. Códigos sem cadastro local não criam empresas. Cadastros sem código ficam fora da sincronização.</p><p>Se o servidor reiniciar, os códigos ainda não iniciados continuam. Um código interrompido é registrado como falha e pode ser reprocessado pelo administrador.</p></section></div>;

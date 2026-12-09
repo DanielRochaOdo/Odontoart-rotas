@@ -22,7 +22,7 @@ export default function SyncResultDetails({ item, onClose }: { item: SyncItem; o
   }, [item.run_id, item.id, retry]);
   const data = state?.data;
   return <section className="sync-detail" aria-label={`Detalhes do código ${item.codigo}`}>
-    <div className="sync-action-row"><div><h3>O que mudou no código {item.codigo}</h3><p>Endereços e informações operacionais das filiais preservados.</p></div><button className="sync-text-button" onClick={onClose}>Fechar detalhes</button></div>
+    <div className="sync-action-row"><div><h3>O que mudou no código {item.codigo}</h3><p>Confira os campos alterados e as informações preservadas nesta execução.</p></div><button className="sync-text-button" onClick={onClose}>Fechar detalhes</button></div>
     {error ? <div className="sync-error" role="alert">{error} <button className="sync-text-button" onClick={() => setRetry((value) => value + 1)}>Tentar novamente</button></div> : !state ? <p role="status">Carregando detalhes...</p> : <>
       {state.message && <p className="sync-error">{state.message}</p>}
       {data && <>
@@ -31,7 +31,7 @@ export default function SyncResultDetails({ item, onClose }: { item: SyncItem; o
           <button aria-pressed={tab === "history"} onClick={() => setTab("history")}>Histórico de reajustes</button>
         </div>
         {tab === "data" ? <div className="sync-stack">{data.companies.map((company, index) => <div key={company.id}>
-          <strong>{company.is_branch ? "Filial" : "Matriz"} {index + 1} · {company.name ?? "Sem nome"}</strong>
+          <strong>Cadastro {index + 1} · {company.name ?? "Sem nome"}</strong>
           {!company.changes.length ? <p>Nenhuma alteração cadastral.</p> : <div className="sync-change-table" role="table" aria-label="Alterações cadastrais">
             <div role="row" className="sync-change-row sync-muted"><span role="columnheader">Campo</span><span role="columnheader">Antes</span><span role="columnheader">Depois</span></div>
             {company.changes.map((change) => <div className="sync-change-row" role="row" key={change.field}><strong role="cell">{fieldNames[change.field] ?? change.field}</strong><span role="cell">{displayValue(change.before, change.field)}</span><strong role="cell">{displayValue(change.after, change.field)}</strong></div>)}

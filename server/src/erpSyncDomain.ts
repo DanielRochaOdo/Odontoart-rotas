@@ -1,8 +1,8 @@
 import { ODONTOART_PLANOS, extractOdontoartHistoricoReajustes, type OdontoartHistoricoReajusteRow } from "./erpPlans.js";
 
-export const erpSharedFields = ["cnpj", "empresa", "grupo", "obs_comercial", "corte", "venc", "valor", "vidas_qtde", "situacao"] as const;
-export const erpAddressFields = ["cidade", "uf", "endereco", "complemento", "bairro", "cep"] as const;
-export type ErpSyncField = typeof erpSharedFields[number] | typeof erpAddressFields[number];
+export const erpSharedFields = ["cnpj", "grupo", "obs_comercial", "corte", "venc", "valor", "vidas_qtde", "situacao"] as const;
+export const erpUnitFields = ["empresa", "cidade", "uf", "endereco", "complemento", "bairro", "cep"] as const;
+export type ErpSyncField = typeof erpSharedFields[number] | typeof erpUnitFields[number];
 export type ErpSyncUpdates = Partial<Record<ErpSyncField, string | number>>;
 
 const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);

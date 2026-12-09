@@ -40,7 +40,8 @@ test("general Sync deduplicates codes, updates common fields, preserves branches
   assert.equal(await claimSyncItem(db), null);
   assert.equal(await applySyncItem(db, item, payload()), "updated");
   const rows = (await pg.query<Record<string, unknown>>("SELECT * FROM empresas WHERE codigo='239' ORDER BY id")).rows;
-  assert.equal(rows[0].endereco, "Rua da matriz, 10");
+  assert.equal(rows[0].endereco, "Matriz antiga"); assert.equal(rows[0].cidade, "Cidade antiga");
+  assert.equal(rows[0].empresa, "Empresa local"); assert.equal(rows[1].empresa, "Empresa local");
   assert.equal(rows[1].endereco, "Rua da filial"); assert.equal(rows[1].cidade, "Cidade da filial");
   assert.equal(Number(rows[1].vidas_qtde), 52); assert.equal(Number(rows[1].valor), 29.7);
   assert.equal(rows[1].pessoa, "Contato filial"); assert.equal(rows[1].contato, "222");
@@ -72,6 +73,70 @@ test("a branch is updated even when the matrix is already current", async (t) =>
   await applySyncItem(db, item, payload({ HistoricoReajuste: [] }));
   assert.equal((await getSyncRun(db, run.id)).updated_companies, 1);
   assert.equal(Number((await pg.query<{ vidas_qtde: number }>("SELECT vidas_qtde FROM empresas WHERE id=$1", [branch])).rows[0].vidas_qtde), 52);
+});
+
+test("legacy units sharing a code keep their names, addresses and unique keys without Obs", async (t) => {
+  const { pg, db } = await setup(); t.after(() => pg.close());
+  // Reproduce the production shape: 13 distinct units; most have empty Obs
+  // and the same nome_fantasia, so their names distinguish the unique keys.
+  for (let index = 0; index < 13; index++) {
+    await pg.query(`INSERT INTO empresas(codigo,empresa,nome_fantasia,obs,endereco,cidade,uf,bairro,cep,complemento,vidas_qtde,valor,dedupe_key)
+      VALUES ('1050',$1,$2,$3,$4,$5,'CE',$6,$7,$8,48,27,
+        '1050|' || lower($1) || '|' || lower(coalesce($2,'')) || '|' || lower(coalesce($3,'')))`,
+    [`Loja - Unidade ${index}`, index > 0 && index < 11 ? '1050' : null, index >= 11 ? `Filial ${index}` : null,
+      `Rua da unidade ${index}`, `Cidade ${index}`, `Bairro ${index}`, `60000-00${index % 10}`, `Sala ${index}`]);
+  }
+  const identityQuery = "SELECT id,empresa,nome_fantasia,obs,endereco,cidade,uf,bairro,cep,complemento,dedupe_key FROM empresas WHERE codigo='1050' ORDER BY id";
+  const before = (await pg.query(identityQuery)).rows;
+  const run = await startSyncRun(db, actor, { mode: 'selected', codes: ['1050'] });
+  const item = await claimSyncItem(db); assert.ok(item);
+  assert.equal(await applySyncItem(db, item, payload({ Id: 1050, NomeFantazia: 'Loja ERP' })), 'updated');
+  assert.deepEqual((await pg.query(identityQuery)).rows, before);
+  assert.equal((await getSyncRun(db, run.id)).updated_companies, 13);
+  const units = (await pg.query<{ vidas_qtde: number; valor: number }>("SELECT vidas_qtde,valor FROM empresas WHERE codigo='1050'")).rows;
+  assert.ok(units.every((unit) => Number(unit.vidas_qtde) === 52 && Number(unit.valor) === 29.7));
+  const detail = (await pg.query<{ details: { companies: Array<{ name: string; changes: Array<{ field: string }> }>; warnings: string[] } }>("SELECT details FROM erp_sync_run_items WHERE id=$1", [item.id])).rows[0].details;
+  assert.ok(detail.companies.every((unit) => unit.name.startsWith('Loja - Unidade')));
+  assert.ok(detail.companies.every((unit) => unit.changes.every((change) => !['empresa','endereco','cidade','uf','bairro','cep','complemento'].includes(change.field))));
+  assert.ok(detail.warnings.some((warning) => /compartilhado/.test(warning)));
+  assert.equal((await pg.query("SELECT * FROM erp_company_adjustments WHERE codigo='1050'")).rows.length, 1);
+  const timestamps = (await pg.query("SELECT id,updated_at FROM empresas WHERE codigo='1050' ORDER BY id")).rows;
+  await startSyncRun(db, actor, { mode: 'selected', codes: ['1050'] });
+  const second = await claimSyncItem(db); assert.ok(second);
+  assert.equal(await applySyncItem(db, second, payload({ Id: 1050, NomeFantazia: 'Loja ERP' })), 'no_changes');
+  assert.deepEqual((await pg.query("SELECT id,updated_at FROM empresas WHERE codigo='1050' ORDER BY id")).rows, timestamps);
+  assert.equal((await pg.query("SELECT * FROM audit_logs WHERE table_name='empresas'")).rows.length, 13);
+});
+
+test("a single unmarked company still receives the ERP name and address", async (t) => {
+  const { pg, db } = await setup(); t.after(() => pg.close());
+  await pg.query("UPDATE empresas SET deleted_at=now() WHERE id=$1", [branch]);
+  await startSyncRun(db, actor, { mode: 'all' }); const item = await claimSyncItem(db); assert.ok(item);
+  await applySyncItem(db, item, payload());
+  const row = (await pg.query<{ empresa: string; endereco: string; cidade: string }>("SELECT empresa,endereco,cidade FROM empresas WHERE id=$1", [matrix])).rows[0];
+  assert.equal(row.empresa, 'Empresa ERP'); assert.equal(row.endereco, 'Rua da matriz, 10'); assert.equal(row.cidade, 'Fortaleza');
+});
+
+test("a branch alone in the selection keeps its local identity", async (t) => {
+  const { pg, db } = await setup(); t.after(() => pg.close());
+  await pg.query("UPDATE empresas SET deleted_at=now() WHERE id=$1", [matrix]);
+  await pg.query("UPDATE empresas SET empresa='Nome da filial' WHERE id=$1", [branch]);
+  await startSyncRun(db, actor, { mode: 'all' }); const item = await claimSyncItem(db); assert.ok(item);
+  await applySyncItem(db, item, payload());
+  const row = (await pg.query<{ empresa: string; endereco: string; vidas_qtde: number }>("SELECT empresa,endereco,vidas_qtde FROM empresas WHERE id=$1", [branch])).rows[0];
+  assert.equal(row.empresa, 'Nome da filial'); assert.equal(row.endereco, 'Rua da filial'); assert.equal(Number(row.vidas_qtde), 52);
+});
+
+test("a new unit after the snapshot protects existing identity but is not updated by that run", async (t) => {
+  const { pg, db } = await setup(); t.after(() => pg.close());
+  await pg.query("UPDATE empresas SET deleted_at=now() WHERE id=$1", [branch]);
+  await startSyncRun(db, actor, { mode: 'all' });
+  await pg.exec("INSERT INTO empresas(codigo,empresa,endereco,vidas_qtde) VALUES ('239','Nova unidade','Outro local',5)");
+  const item = await claimSyncItem(db); assert.ok(item); assert.equal(item.company_ids.length, 1);
+  await applySyncItem(db, item, payload());
+  const row = (await pg.query<{ empresa: string; endereco: string; vidas_qtde: number }>("SELECT empresa,endereco,vidas_qtde FROM empresas WHERE id=$1", [matrix])).rows[0];
+  assert.equal(row.empresa, 'Empresa local'); assert.equal(row.endereco, 'Matriz antiga'); assert.equal(Number(row.vidas_qtde), 52);
+  assert.equal(Number((await pg.query<{ vidas_qtde: number }>("SELECT vidas_qtde FROM empresas WHERE empresa='Nova unidade'")).rows[0].vidas_qtde), 5);
 });
 
 test("malformed or mismatched ERP responses fail explicitly without modifying any company", async (t) => {
