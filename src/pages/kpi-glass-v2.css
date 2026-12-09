@@ -125,6 +125,9 @@
 }
 .rotas-kpi-v2 > .rotas-kpi-v2-status { padding: 16px 18px !important; }
 .rotas-kpi-v2 > .rotas-kpi-v2-main { padding: clamp(15px, 1.8vw, 20px) !important; }
+@media (max-width: 480px) {
+  .rotas-kpi-v2 > .rotas-kpi-v2-annual { padding: 4px !important; }
+}
 .rotas-kpi-v2 .rotas-kpi-v2-table-panel { padding: clamp(14px, 1.8vw, 20px) !important; }
 .rotas-kpi-v2 :is(.rotas-kpi-v2-status, .rotas-kpi-v2-main, .rotas-kpi-v2-table-panel) h3,
 .rotas-kpi-v2 :is(.rotas-kpi-v2-status, .rotas-kpi-v2-main, .rotas-kpi-v2-table-panel) h4 {

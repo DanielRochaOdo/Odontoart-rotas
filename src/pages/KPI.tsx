@@ -1036,7 +1036,7 @@ export default function KPI() {
       </section>
       ) : null}
 
-      <section className="rotas-kpi-v2-main rounded-2xl border border-sea/20 bg-sand/30 p-3 md:p-4" aria-label={`Gráficos anuais de ${chartYear}`}>
+      <section className="rotas-kpi-v2-main rotas-kpi-v2-annual rounded-2xl border border-sea/20 bg-sand/30 p-3 md:p-4" aria-label={`Gráficos anuais de ${chartYear}`}>
         {annualLoading ? <p role="status" className="text-sm text-ink/60">Carregando gráficos de {chartYear}...</p> : null}
         {annualError ? <p role="alert" className="text-sm text-red-600">Não foi possível carregar os gráficos anuais: {annualError}</p> : null}
         {annualData ? <KpiMonthlyCharts data={annualData.months} year={chartYear} /> : null}

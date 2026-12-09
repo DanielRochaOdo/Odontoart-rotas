@@ -22,6 +22,8 @@ O gráfico de vidas ativas usa `received_value.associado_total` dos itens das ex
 
 Os componentes usam Recharts 3.11.3, seguindo o guia fornecido e as imagens: fundo preto, linhas retas, marcadores circulares com borda cinza, grade horizontal e legenda inferior. As cores de status foram extraídas da imagem: #1f4e94, #3a843f, #ac4f23, #d9a337 e #7849d1. Eixos e curvas se ajustam aos dados reais; os valores ilustrativos das imagens não são dados de produção. Documentação: https://recharts.github.io/en-US/api/Line/.
 
+Os três gráficos ocupam a largura disponível nos cards, sem largura mínima fixa ou rolagem interna. Os 12 meses permanecem visíveis. Em cards estreitos, os nomes dos meses ficam na vertical, as legendas podem ocupar mais de uma linha e os espaçamentos diminuem; o ano continua identificado no título ou na descrição. A adaptação considera a largura real do card, incluindo mudanças no menu lateral.
+
 ## Implantação e validação
 
 Aplicar `021_kpi_monthly_periods.sql` pelo migrador existente antes de iniciar a API e o worker atualizados. A migration adiciona a cobertura do período, preenche-a a partir das execuções vinculadas quando conhecida e cria um índice para as leituras concluídas. Não reescreve migrations já aplicadas nem cria function SQL.
