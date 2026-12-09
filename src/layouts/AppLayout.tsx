@@ -9,7 +9,6 @@ import {
   MapPin,
   Building2,
   Menu,
-  X,
   ClipboardCheck,
   Sun,
   Moon,
@@ -25,7 +24,7 @@ import { useAutoFormDraftPersistence } from "../hooks/useAutoFormDraftPersistenc
 import { useLocalStorageState } from "../hooks/useLocalStorageState";
 import FilaAlertsModal from "../components/FilaAlertsModal";
 import NotificationsBell from "../components/notifications/NotificationsBell";
-import VendorMobileNavigation from "../components/VendorMobileNavigation";
+import MobileNavigation from "../components/MobileNavigation";
 
 type NavItem = {
   label: string;
@@ -44,7 +43,7 @@ const navItems: NavItem[] = [
   { label: "KPI", to: "/kpi", icon: ChartNoAxesCombined, roles: ["SUPERVISOR", "ASSISTENTE"] },
   { label: "Logs", to: "/logs", icon: History, roles: ["SUPERVISOR"] },
   { label: "Novidades", to: "/novidades", icon: Megaphone, roles: ["SUPERVISOR", "ASSISTENTE", "VENDEDOR"] },
-  { label: "Configuracoes", to: "/configuracoes", icon: Settings, roles: ["SUPERVISOR", "ASSISTENTE"] },
+  { label: "Configurações", to: "/configuracoes", icon: Settings, roles: ["SUPERVISOR", "ASSISTENTE"] },
 ];
 
 const ANDROID_ASSETS_HOST = "appassets.androidplatform.net";
@@ -64,7 +63,6 @@ export default function AppLayout() {
     parse: (raw) => raw === "true",
     serialize: (value) => String(value),
   });
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [vendorSettingsOpen, setVendorSettingsOpen] = useState(false);
 
   useEffect(() => {
@@ -108,10 +106,16 @@ export default function AppLayout() {
       }),
     [role],
   );
+  const mobilePrimaryPaths = isVendor
+    ? ["/dashboard", "/visitas", "/aceite-digital"]
+    : ["/dashboard", "/agenda", "/visitas", "/fila"];
+  const mobileMoreItems = isVendor ? [] : ["/clientes", "/kpi", "/novidades", "/configuracoes", "/logs"]
+    .flatMap((path) => visibleNavItems.filter((item) => item.to === path))
+    .map((item) => item.to === "/logs" ? { ...item, badge: "Somente supervisor" } : item);
   const isDarkTheme = theme === "dark";
 
   return (
-    <div className={["min-h-screen bg-hero-gradient overflow-x-hidden text-ink", isVendor ? "vendor-mobile-layout" : ""].join(" ")}>
+    <div className={["min-h-screen bg-hero-gradient overflow-x-hidden text-ink", role ? "app-mobile-layout" : ""].join(" ")}>
       <div className="md:hidden">
         <div className="rotas-sidebar-v2-mobile-bar flex items-center justify-between border-b border-sea/15 bg-white/90 px-4 py-3 shadow-sm">
           <div className="flex items-center gap-2">
@@ -123,17 +127,6 @@ export default function AppLayout() {
               <h1 className="font-display text-base text-ink">Agenda+</h1>
             </div>
           </div>
-          {!isVendor && (
-            <button
-              type="button"
-              onClick={() => setMobileMenuOpen(true)}
-              className="rotas-sidebar-v2-toggle rounded-full border border-sea/20 bg-white/80 p-2 text-sea hover:border-sea"
-              aria-expanded={mobileMenuOpen}
-              aria-label="Abrir menu"
-            >
-              <Menu size={18} />
-            </button>
-          )}
           <NotificationsBell />
         </div>
         <div className="px-4 pt-3">
@@ -432,152 +425,12 @@ export default function AppLayout() {
         </main>
       </div>
 
-      {mobileMenuOpen && !isVendor && (
-        <div className="fixed inset-0 z-50 md:hidden">
-          <button
-            type="button"
-            className="rotas-sidebar-v2-scrim absolute inset-0 bg-ink/30"
-            aria-label="Fechar menu"
-            onClick={() => setMobileMenuOpen(false)}
-          />
-          <div className="rotas-sidebar-v2-drawer relative flex h-full w-72 max-w-full flex-col overflow-y-auto bg-white p-5 shadow-2xl">
-            <div className="rotas-sidebar-v2-mobile-head flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <div className="rotas-sidebar-v2-brand flex h-9 w-9 items-center justify-center rounded-full bg-sea/15 text-sea">
-                  <MapPin size={18} />
-                </div>
-                <div>
-                  <p className="text-xs uppercase tracking-[0.3em] text-muted">Odontoart</p>
-                  <h1 className="font-display text-lg text-ink">Agenda+</h1>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setMobileMenuOpen(false)}
-                className="rotas-sidebar-v2-toggle rounded-full border border-sea/20 bg-white/80 p-1 text-sea hover:border-sea"
-                aria-label="Fechar menu"
-              >
-                <X size={16} />
-              </button>
-            </div>
-            <div className="mt-3 flex justify-end">
-              <NotificationsBell />
-            </div>
-
-            <div className="rotas-sidebar-v2-profile rotas-sidebar-v2-mobile-profile mt-5 rounded-2xl border border-sea/20 bg-sand/60 px-4 py-3">
-              <p className="text-xs text-ink/70">Colaborador</p>
-              <p className="font-semibold text-ink">{resolvedDisplayName}</p>
-              <p className="text-xs text-ink/60">{role ? ROLE_LABELS[role] : "Sem função"}</p>
-            </div>
-            {profileError ? (
-              <p className="mt-3 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-900">
-                {profileError}
-              </p>
-            ) : null}
-
-            <nav aria-label="Navegação móvel" className="mt-6 flex flex-col gap-2">
-              {visibleNavItems.map((item) => {
-                  const Icon = item.icon;
-                  return (
-                    <NavLink
-                      key={item.to}
-                      to={item.to}
-                      end={item.to === "/"}
-                      onClick={() => {
-                        setMobileMenuOpen(false);
-                        setVendorSettingsOpen(false);
-                      }}
-                      className={({ isActive }) =>
-                        [
-                          "rotas-sidebar-v2-link flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-semibold transition",
-                          isActive
-                            ? "bg-sea text-white shadow-lg shadow-sea/25"
-                            : "bg-white/70 text-ink/70 hover:bg-sea/10 hover:text-sea",
-                        ].join(" ")
-                      }
-                    >
-                      <Icon size={18} />
-                      {item.label}
-                    </NavLink>
-                  );
-                })}
-              {enableVendorSettingsInSidebar ? (
-                <button
-                  type="button"
-                  onClick={() => setVendorSettingsOpen((prev) => !prev)}
-                  className={[
-                    "rotas-sidebar-v2-vendor-settings flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-semibold transition",
-                    effectiveVendorSettingsOpen
-                      ? "bg-sea text-white shadow-lg shadow-sea/25"
-                      : "bg-white/70 text-ink/70 hover:bg-sea/10 hover:text-sea",
-                  ].join(" ")}
-                  aria-label="Configuracoes"
-                  aria-pressed={effectiveVendorSettingsOpen}
-                >
-                  <Settings size={18} />
-                  Configuracoes
-                </button>
-              ) : null}
-            </nav>
-
-            <div className="rotas-sidebar-v2-mobile-actions mt-auto pt-6">
-              {enableVendorSettingsInSidebar ? (
-                effectiveVendorSettingsOpen ? (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => setTheme((prev) => (prev === "dark" ? "light" : "dark"))}
-                      className="rotas-sidebar-v2-action flex w-full items-center justify-center gap-2 rounded-xl border border-sea/30 bg-white/90 px-3 py-2 text-sm font-semibold text-ink transition hover:border-sea hover:text-sea"
-                    >
-                      {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
-                      {theme === "dark" ? "Modo claro" : "Modo escuro"}
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        setMobileMenuOpen(false);
-                        setVendorSettingsOpen(false);
-                        await signOut();
-                      }}
-                      className="rotas-sidebar-v2-action mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-sea/30 bg-white/90 px-3 py-2 text-sm font-semibold text-ink transition hover:border-sea hover:text-sea"
-                    >
-                      <LogOut size={16} />
-                      Sair
-                    </button>
-                  </>
-                ) : null
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => setTheme((prev) => (prev === "dark" ? "light" : "dark"))}
-                    className="rotas-sidebar-v2-action flex w-full items-center justify-center gap-2 rounded-xl border border-sea/30 bg-white/90 px-3 py-2 text-sm font-semibold text-ink transition hover:border-sea hover:text-sea"
-                  >
-                    {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
-                    {theme === "dark" ? "Modo claro" : "Modo escuro"}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      setMobileMenuOpen(false);
-                      await signOut();
-                    }}
-                    className="rotas-sidebar-v2-action mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-sea/30 bg-white/90 px-3 py-2 text-sm font-semibold text-ink transition hover:border-sea hover:text-sea"
-                  >
-                    <LogOut size={16} />
-                    Sair
-                  </button>
-                </>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-      {isVendor && (
-        <VendorMobileNavigation
-          items={visibleNavItems.filter((item) => ["/dashboard", "/visitas", "/aceite-digital"].includes(item.to))}
+      {role && (
+        <MobileNavigation
+          key={role}
+          items={visibleNavItems.filter((item) => mobilePrimaryPaths.includes(item.to))}
+          moreItems={mobileMoreItems}
+          menu={isVendor ? "settings" : "more"}
           theme={theme}
           onToggleTheme={() => setTheme((prev) => prev === "dark" ? "light" : "dark")}
           onSignOut={signOut}
