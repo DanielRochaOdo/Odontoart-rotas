@@ -1,3 +1,4 @@
+import { hasSupervisorAccess } from "../roles.js";
 import type { FastifyInstance } from "fastify";
 import type { Pool } from "pg";
 import { z } from "zod";
@@ -90,7 +91,7 @@ export const registerEmpresaRoutes = (app: FastifyInstance, database: Pool) => {
   app.get("/api/empresas/search", async (request, reply) => {
     const account = await requireAuthenticatedUser(request, reply, database);
     if (!account) return;
-    if (account.role !== "SUPERVISOR" && account.role !== "ASSISTENTE") {
+    if (!hasSupervisorAccess(account.role) && account.role !== "ASSISTENTE") {
       return reply.code(403).send({ code: "EMPRESA_SEARCH_FORBIDDEN", message: "Apenas supervisores e assistentes podem buscar empresas." });
     }
     const parsed = empresaLookupQuerySchema.safeParse(request.query);
@@ -149,7 +150,7 @@ export const registerEmpresaRoutes = (app: FastifyInstance, database: Pool) => {
     if (!account) return;
     const parsed = empresaIdParamsSchema.safeParse(request.params);
     if (!parsed.success) return reply.code(400).send({ code: "INVALID_EMPRESA_ID", message: "Identificador da empresa inválido." });
-    if (account.role !== "SUPERVISOR" && account.role !== "ASSISTENTE" && account.role !== "VENDEDOR") {
+    if (!hasSupervisorAccess(account.role) && account.role !== "ASSISTENTE" && account.role !== "VENDEDOR") {
       return reply.code(403).send({ code: "ROLE_NOT_ALLOWED", message: "Perfil sem acesso à empresa." });
     }
     const result = await database.query<Record<string, unknown>>(
@@ -177,7 +178,7 @@ export const registerEmpresaRoutes = (app: FastifyInstance, database: Pool) => {
   app.get("/api/empresas/:id/history", async (request, reply) => {
     const account = await requireAuthenticatedUser(request, reply, database);
     if (!account) return;
-    if (account.role !== "SUPERVISOR" && account.role !== "ASSISTENTE") {
+    if (!hasSupervisorAccess(account.role) && account.role !== "ASSISTENTE") {
       return reply.code(403).send({ code: "EMPRESA_HISTORY_FORBIDDEN", message: "Apenas supervisores e assistentes podem consultar o histórico da empresa." });
     }
     const parsed = empresaIdParamsSchema.safeParse(request.params);
@@ -210,7 +211,7 @@ export const registerEmpresaRoutes = (app: FastifyInstance, database: Pool) => {
   app.post("/api/agenda/empresas/preview", async (request, reply) => {
     const account = await requireAuthenticatedUser(request, reply, database);
     if (!account) return;
-    if (account.role !== "SUPERVISOR" && account.role !== "ASSISTENTE") {
+    if (!hasSupervisorAccess(account.role) && account.role !== "ASSISTENTE") {
       return reply.code(403).send({ code: "AGENDA_PREVIEW_FORBIDDEN", message: "Apenas supervisores e assistentes podem consultar empresas selecionadas da Agenda." });
     }
 
@@ -272,7 +273,7 @@ export const registerEmpresaRoutes = (app: FastifyInstance, database: Pool) => {
   app.get("/api/empresas/route-options", async (request, reply) => {
     const account = await requireAuthenticatedUser(request, reply, database);
     if (!account) return;
-    if (account.role !== "SUPERVISOR" && account.role !== "ASSISTENTE") {
+    if (!hasSupervisorAccess(account.role) && account.role !== "ASSISTENTE") {
       return reply.code(403).send({ code: "ROUTE_OPTIONS_FORBIDDEN", message: "Apenas supervisores e assistentes podem consultar empresas para a Agenda." });
     }
 
@@ -363,7 +364,7 @@ export const registerEmpresaRoutes = (app: FastifyInstance, database: Pool) => {
     const account = await requireAuthenticatedUser(request, reply, database);
     if (!account) return;
 
-    if (account.role !== "SUPERVISOR" && account.role !== "ASSISTENTE" && account.role !== "VENDEDOR") {
+    if (!hasSupervisorAccess(account.role) && account.role !== "ASSISTENTE" && account.role !== "VENDEDOR") {
       return reply.code(403).send({ code: "ROLE_NOT_ALLOWED", message: "Perfil sem acesso à listagem de empresas." });
     }
 

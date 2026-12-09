@@ -1,4 +1,5 @@
-﻿import { useEffect, useMemo, useState } from "react";
+import { hasSupervisorAccess } from "../types/roles";
+import { useEffect, useMemo, useState } from "react";
 import { useAuth } from "../context/AuthContext";
 import { formatDateTimeBr } from "../lib/dateFormat";
 import { fetchAuditLogs, type AuditLogRow } from "../lib/auditLogsApi";
@@ -215,7 +216,7 @@ const buildDiffRows = (log: AuditLogRow): DiffRow[] => {
 
 export default function Logs() {
   const { role } = useAuth();
-  const isSupervisor = role === "SUPERVISOR";
+  const isSupervisor = hasSupervisorAccess(role);
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);

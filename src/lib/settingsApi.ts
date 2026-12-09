@@ -1,5 +1,5 @@
 import { getNativeApi, patchNativeApi, postNativeApi } from "./nativeApi";
-import type { UserRole } from "../types/roles";
+import type { ManagedUserRole, UserRole } from "../types/roles";
 
 export type ManagedProfile = {
   id: string;
@@ -49,7 +49,7 @@ export const createManagedUser = async (payload: {
   password: string;
   display_name: string;
   nome?: string | null;
-  role: UserRole;
+  role: ManagedUserRole;
   can_access_next_route_dashboard?: boolean;
   supervisor_id?: string | null;
   vendedor_id?: string | null;

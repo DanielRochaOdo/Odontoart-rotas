@@ -92,7 +92,7 @@ export const registerSystemNewsRoutes = (app: FastifyInstance, database: Pool) =
 
     const { filters, page } = parsed.data;
     const conditions: string[] = [
-      `($1::boolean OR (n.ativo AND $2 = ANY(n.roles_permitidos)))`,
+      `($1::boolean OR (n.ativo AND ($2 = ANY(n.roles_permitidos) OR ($2 = 'ADMIN' AND 'SUPERVISOR' = ANY(n.roles_permitidos)))))`,
     ];
     const values: unknown[] = [
       account.email.toLowerCase() === adminEmail && Boolean(await getAdminSession(database, account.id)),
@@ -200,7 +200,7 @@ export const registerSystemNewsRoutes = (app: FastifyInstance, database: Pool) =
          FROM public.system_news n
          WHERE n.ativo
            AND n.data_publicacao <= now()
-           AND $1 = ANY(n.roles_permitidos)
+           AND ($1 = ANY(n.roles_permitidos) OR ($1 = 'ADMIN' AND 'SUPERVISOR' = ANY(n.roles_permitidos)))
            AND NOT EXISTS (
              SELECT 1 FROM public.system_news_reads r
              WHERE r.update_id = n.id AND r.user_id = $2::uuid
@@ -244,7 +244,7 @@ export const registerSystemNewsRoutes = (app: FastifyInstance, database: Pool) =
        WHERE n.id = $1::uuid
          AND n.ativo
          AND n.data_publicacao <= now()
-         AND $3 = ANY(n.roles_permitidos)
+         AND ($3 = ANY(n.roles_permitidos) OR ($3 = 'ADMIN' AND 'SUPERVISOR' = ANY(n.roles_permitidos)))
        ON CONFLICT (update_id, user_id) DO UPDATE SET read_at = now()
        RETURNING id`,
       [parsed.data, account.id, account.role],

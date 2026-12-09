@@ -1,3 +1,4 @@
+import { hasSupervisorAccess } from "../types/roles";
 import type { AgendaFilters, AgendaRow } from "../types/agenda";
 import type { SortingState } from "@tanstack/react-table";
 import { normalizeText } from "./textNormalize";
@@ -494,6 +495,6 @@ export const fetchVendedores = async () => {
 
 export const fetchSupervisores = async () => {
   const profiles = await fetchProfiles();
-  return profiles.filter((profile) => profile.role === "SUPERVISOR");
+  return profiles.filter((profile) => hasSupervisorAccess(profile.role));
 };
 

@@ -1,3 +1,4 @@
+import { hasSupervisorAccess } from "../roles.js";
 import type { FastifyInstance } from "fastify";
 import type { Pool } from "pg";
 import { z } from "zod";
@@ -126,7 +127,7 @@ export const registerVisitRoutes = (app: FastifyInstance, database: Pool) => {
   app.get("/api/visits/change-revision", async (request, reply) => {
     const account = await requireAuthenticatedUser(request, reply, database);
     if (!account) return;
-    if (account.role !== "SUPERVISOR" && account.role !== "ASSISTENTE" && account.role !== "VENDEDOR") {
+    if (!hasSupervisorAccess(account.role) && account.role !== "ASSISTENTE" && account.role !== "VENDEDOR") {
       return reply.code(403).send({ code: "VISIT_CHANGE_REVISION_FORBIDDEN", message: "Perfil sem acesso ao estado de atualizacao das visitas." });
     }
     const parsed = changeRevisionQuerySchema.safeParse(request.query);
@@ -148,7 +149,7 @@ export const registerVisitRoutes = (app: FastifyInstance, database: Pool) => {
     if (!requireSameOrigin(request, reply)) return;
     const account = await requireAuthenticatedUser(request, reply, database);
     if (!account) return;
-    if (account.role !== "SUPERVISOR" && account.role !== "ASSISTENTE" && account.role !== "VENDEDOR") {
+    if (!hasSupervisorAccess(account.role) && account.role !== "ASSISTENTE" && account.role !== "VENDEDOR") {
       return reply.code(403).send({ code: "VISIT_UPDATE_FORBIDDEN", message: "Perfil sem permissão para registrar visitas." });
     }
     const params = visitIdParamsSchema.safeParse(request.params);
@@ -362,7 +363,7 @@ export const registerVisitRoutes = (app: FastifyInstance, database: Pool) => {
     if (!requireSameOrigin(request, reply)) return;
     const account = await requireAuthenticatedUser(request, reply, database);
     if (!account) return;
-    if (account.role !== "SUPERVISOR" && account.role !== "ASSISTENTE" && account.role !== "VENDEDOR") {
+    if (!hasSupervisorAccess(account.role) && account.role !== "ASSISTENTE" && account.role !== "VENDEDOR") {
       return reply.code(403).send({ code: "VISIT_UPDATE_FORBIDDEN", message: "Perfil sem permissão para registrar visitas." });
     }
     const params = visitIdParamsSchema.safeParse(request.params);
@@ -422,7 +423,7 @@ export const registerVisitRoutes = (app: FastifyInstance, database: Pool) => {
   app.get("/api/visits", async (request, reply) => {
     const account = await requireAuthenticatedUser(request, reply, database);
     if (!account) return;
-    if (account.role !== "SUPERVISOR" && account.role !== "ASSISTENTE" && account.role !== "VENDEDOR") {
+    if (!hasSupervisorAccess(account.role) && account.role !== "ASSISTENTE" && account.role !== "VENDEDOR") {
       return reply.code(403).send({ code: "VISIT_LIST_FORBIDDEN", message: "Perfil sem acesso às visitas." });
     }
 
@@ -579,7 +580,7 @@ export const registerVisitRoutes = (app: FastifyInstance, database: Pool) => {
   app.get("/api/visits/month-summary", async (request, reply) => {
     const account = await requireAuthenticatedUser(request, reply, database);
     if (!account) return;
-    if (account.role !== "SUPERVISOR" && account.role !== "ASSISTENTE" && account.role !== "VENDEDOR") {
+    if (!hasSupervisorAccess(account.role) && account.role !== "ASSISTENTE" && account.role !== "VENDEDOR") {
       return reply.code(403).send({ code: "VISIT_SUMMARY_FORBIDDEN", message: "Perfil sem acesso ao resumo de visitas." });
     }
 

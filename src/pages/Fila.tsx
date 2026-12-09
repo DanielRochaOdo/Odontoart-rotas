@@ -1,3 +1,4 @@
+import { hasSupervisorAccess } from "../types/roles";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import "./fila-glass-v2.css";
 import { Check, Download, LoaderCircle, RefreshCw, Unlock } from "lucide-react";
@@ -87,7 +88,7 @@ const formatReleaseAuditDate = (value: string | null | undefined) =>
 
 export default function Fila() {
   const { role } = useAuth();
-  const canManage = role === "SUPERVISOR" || role === "ASSISTENTE";
+  const canManage = hasSupervisorAccess(role) || role === "ASSISTENTE";
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);

@@ -1,3 +1,4 @@
+import { hasSupervisorAccess } from "../roles.js";
 import type { FastifyInstance } from "fastify";
 import type { Pool } from "pg";
 import { z } from "zod";
@@ -27,7 +28,7 @@ const createCompletionSchema = z.object({
   }
 });
 
-const canManage = (role: string) => role === "SUPERVISOR" || role === "ASSISTENTE";
+const canManage = (role: string) => hasSupervisorAccess(role) || role === "ASSISTENTE";
 
 export const registerRouteActionRoutes = (app: FastifyInstance, database: Pool) => {
   app.get("/api/route-actions", async (request, reply) => {

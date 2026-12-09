@@ -1,3 +1,4 @@
+import { hasSupervisorAccess } from "../types/roles";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import "./visitas-glass-v2.css";
 import { addDays, endOfMonth, format, isAfter, isSameDay, startOfMonth } from "date-fns";
@@ -476,12 +477,12 @@ export default function Visitas() {
   const { role, session, profile } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const isVendor = role === "VENDEDOR";
-  const canManage = role === "SUPERVISOR" || role === "ASSISTENTE";
+  const canManage = hasSupervisorAccess(role) || role === "ASSISTENTE";
   const canManageVendorRouteAccess =
-    SHOW_VENDOR_LOCK_ICON && canManage && role !== "SUPERVISOR";
-  const canManageInstruction = role === "SUPERVISOR";
+    SHOW_VENDOR_LOCK_ICON && canManage && !hasSupervisorAccess(role);
+  const canManageInstruction = hasSupervisorAccess(role);
   const canAccess = canManage || isVendor;
-  const canFilterBySupervisor = role === "ASSISTENTE" || role === "SUPERVISOR";
+  const canFilterBySupervisor = role === "ASSISTENTE" || hasSupervisorAccess(role);
   const [currentMonth, setCurrentMonth] = useState(() => startOfMonth(new Date()));
   const [selectedDate, setSelectedDate] = useState<Date | null>(new Date());
   const [loading, setLoading] = useState(true);
@@ -931,7 +932,7 @@ export default function Visitas() {
         if (!active) return;
         setVendors(profiles.filter((item) => item.role === "VENDEDOR") as VendorOption[]);
         setSupervisores(profiles
-          .filter((item) => item.role === "SUPERVISOR")
+          .filter((item) => hasSupervisorAccess(item.role))
           .map(({ id, user_id, display_name }) => ({ id, user_id, display_name })));
         setVendorsLoaded(true);
       } catch (err) {
@@ -1359,7 +1360,7 @@ export default function Visitas() {
 
   const isSupervisorVisitForLoggedUser = useCallback(
     (visit: VisitRow) => {
-      if (role !== "SUPERVISOR" || !session?.user.id || !isSupervisorVisitType(visit.visit_type)) return false;
+      if (!hasSupervisorAccess(role) || !session?.user.id || !isSupervisorVisitType(visit.visit_type)) return false;
       if (visit.assigned_to_user_id === session.user.id) return true;
       const supervisorLinks = (visit.visit_supervisors ?? [])
         .map((item) => item.supervisor_user_id)
@@ -2240,7 +2241,7 @@ export default function Visitas() {
       if (visit.assigned_to_user_id && supervisorByUserId.has(visit.assigned_to_user_id)) {
         supervisorUserIdsSet.add(visit.assigned_to_user_id);
       }
-      if (role === "SUPERVISOR" && session?.user.id) {
+      if (hasSupervisorAccess(role) && session?.user.id) {
         supervisorUserIdsSet.add(session.user.id);
       }
 
@@ -3282,7 +3283,7 @@ export default function Visitas() {
                                     const isEditing = editingVisits[item.id] ?? false;
                                     const isCompleted = isVisitRegistered(item);
                                     const canLoggedSupervisorRegister =
-                                      role === "SUPERVISOR" &&
+                                      hasSupervisorAccess(role) &&
                                       isSupervisorVisit &&
                                       isSupervisorVisitForLoggedUser(item);
                                     const mapAddress = buildMapAddress(item.agenda);
@@ -3584,7 +3585,7 @@ export default function Visitas() {
                                                         ? supervisorRouteAssignees.map((assignee) => (
                                                             <option key={assignee.user_id} value={assignee.user_id}>
                                                               {(assignee.display_name ?? assignee.user_id) +
-                                                                (assignee.role === "SUPERVISOR"
+                                                                (hasSupervisorAccess(assignee.role)
                                                                   ? " (Supervisor)"
                                                                   : " (Vendedor)")}
                                                             </option>
@@ -3803,7 +3804,7 @@ export default function Visitas() {
                           >
                             {vendor.display_name ?? vendor.user_id}
                             {addVendorsModal.allowSupervisorAssignees
-                              ? ` ${vendor.role === "SUPERVISOR" ? "(Supervisor)" : "(Vendedor)"}`
+                              ? ` ${hasSupervisorAccess(vendor.role) ? "(Supervisor)" : "(Vendedor)"}`
                               : ""}
                           </span>
                         </span>

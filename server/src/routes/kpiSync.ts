@@ -1,3 +1,4 @@
+import { hasSupervisorAccess } from "../roles.js";
 import type { FastifyInstance } from "fastify";
 import type { Pool } from "pg";
 import { z } from "zod";
@@ -28,7 +29,7 @@ const monthlyQuerySchema = z.object({
   if (!competence.endsWith("-01")) context.addIssue({ code: "custom", path: ["competence"], message: "A competência deve ser o primeiro dia do mês." });
 });
 
-const canReadKpi = (role: string) => role === "SUPERVISOR" || role === "ASSISTENTE";
+const canReadKpi = (role: string) => hasSupervisorAccess(role) || role === "ASSISTENTE";
 const runSelect = `id, status, total_codes, processed_codes, remaining_codes, changed_codes, failed_codes, started_at, finished_at, source, current_code, current_stage, current_code_started_at, current_attempt, last_progress_at, period_start_date, period_end_date, error_message`;
 
 class EmptyKpiCompanySetError extends Error {

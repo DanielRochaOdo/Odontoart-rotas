@@ -1,3 +1,4 @@
+import { hasSupervisorAccess } from "../types/roles";
 import { useEffect, useMemo, useState } from "react";
 import { useAuth } from "../context/AuthContext";
 import { formatDateBr } from "../lib/dateFormat";
@@ -42,7 +43,7 @@ const formatDateKey = (value: string) => {
 export default function AceiteDigital() {
   const { role, session } = useAuth();
   const isVendor = role === "VENDEDOR";
-  const canViewSummary = role === "SUPERVISOR" || role === "ASSISTENTE";
+  const canViewSummary = hasSupervisorAccess(role) || role === "ASSISTENTE";
   const canAccess = isVendor || canViewSummary;
   const [todayKey, setTodayKey] = useState(() => getDateKey(new Date()));
   const [digitalVidas, setDigitalVidas] = useState("");

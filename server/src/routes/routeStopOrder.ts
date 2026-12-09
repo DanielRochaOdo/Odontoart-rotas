@@ -1,3 +1,4 @@
+import { hasSupervisorAccess } from "../roles.js";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import type { Pool } from "pg";
 import { z } from "zod";
@@ -20,7 +21,7 @@ export const registerRouteStopOrderRoutes = (app: FastifyInstance, database: Poo
     if (!requireSameOrigin(request, reply)) return;
     const account = await requireAuthenticatedUser(request, reply, database);
     if (!account) return;
-    if (account.role !== "SUPERVISOR" && account.role !== "ASSISTENTE") {
+    if (!hasSupervisorAccess(account.role) && account.role !== "ASSISTENTE") {
       return reply.code(403).send({ code: "ROUTE_STOP_ORDER_FORBIDDEN", message: "Apenas supervisores e assistentes podem reordenar paradas." });
     }
 

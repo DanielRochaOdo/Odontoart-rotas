@@ -1,3 +1,4 @@
+import { hasSupervisorAccess } from "../roles.js";
 import type { FastifyInstance } from "fastify";
 import type { Pool } from "pg";
 import { z } from "zod";
@@ -14,7 +15,7 @@ const querySchema = z.object({
   }
 });
 
-const canManageAgenda = (role: string) => role === "SUPERVISOR" || role === "ASSISTENTE";
+const canManageAgenda = (role: string) => hasSupervisorAccess(role) || role === "ASSISTENTE";
 
 export const registerAgendaVisitReadRoutes = (app: FastifyInstance, database: Pool) => {
   app.get("/api/agenda/visit-data", async (request, reply) => {

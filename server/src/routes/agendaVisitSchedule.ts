@@ -1,3 +1,4 @@
+import { hasSupervisorAccess } from "../roles.js";
 import type { FastifyInstance } from "fastify";
 import type { Pool } from "pg";
 import { z } from "zod";
@@ -70,7 +71,7 @@ export const registerAgendaVisitScheduleRoutes = (app: FastifyInstance, database
     if (!requireSameOrigin(request, reply)) return;
     const account = await requireAuthenticatedUser(request, reply, database);
     if (!account) return;
-    if (account.role !== "SUPERVISOR" && account.role !== "ASSISTENTE") {
+    if (!hasSupervisorAccess(account.role) && account.role !== "ASSISTENTE") {
       return reply.code(403).send({ code: "AGENDA_SCHEDULE_FORBIDDEN", message: "Apenas supervisores e assistentes podem editar o agendamento da Agenda." });
     }
 
@@ -109,7 +110,7 @@ export const registerAgendaVisitScheduleRoutes = (app: FastifyInstance, database
         const assigneeIds = [...new Set(parsed.data.visits.map(({ assigned_to_user_id }) => assigned_to_user_id))];
         const profilesResult = await client.query<{
           user_id: string;
-          role: "VENDEDOR" | "SUPERVISOR" | "ASSISTENTE";
+          role: "VENDEDOR" | "SUPERVISOR" | "ASSISTENTE" | "ADMIN";
           display_name: string | null;
           is_inactive: boolean;
           deleted_at: Date | null;
@@ -129,7 +130,7 @@ export const registerAgendaVisitScheduleRoutes = (app: FastifyInstance, database
           const profile = profilesByUserId.get(draft.assigned_to_user_id);
           const visitType = draft.id ? existingById.get(draft.id)?.visit_type : "VENDEDOR";
           const roleAllowed = visitType === "SUPERVISOR_RELACIONAMENTO"
-            ? profile?.role === "VENDEDOR" || profile?.role === "SUPERVISOR"
+            ? profile?.role === "VENDEDOR" || hasSupervisorAccess(profile?.role)
             : profile?.role === "VENDEDOR";
           if (!profile || profile.is_inactive || profile.deleted_at !== null || !roleAllowed || !profile.display_name?.trim()) {
             invalidAssignees.push(draft.assigned_to_user_id);
@@ -292,7 +293,7 @@ export const registerAgendaVisitScheduleRoutes = (app: FastifyInstance, database
         const assignedProfiles = parsed.data.visits.map((draft) => profilesByUserId.get(draft.assigned_to_user_id));
         const vendorNames = [...new Set(assignedProfiles.flatMap((profile) => profile?.role === "VENDEDOR" && profile.display_name ? [profile.display_name] : []))].join(", ") || null;
         const supervisorNames = [...new Set(assignedProfiles.flatMap((profile) => {
-          if (profile?.role === "SUPERVISOR" && profile.display_name) return [profile.display_name];
+          if (hasSupervisorAccess(profile?.role) && profile.display_name) return [profile.display_name];
           if (profile?.role === "VENDEDOR" && profile.supervisor_name) return [profile.supervisor_name];
           return [];
         }))].join(", ") || null;

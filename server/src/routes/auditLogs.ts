@@ -1,3 +1,4 @@
+import { hasSupervisorAccess } from "../roles.js";
 import type { FastifyInstance } from "fastify";
 import type { Pool } from "pg";
 import { z } from "zod";
@@ -12,7 +13,7 @@ export const registerAuditLogRoutes = (app: FastifyInstance, database: Pool) => 
   app.get("/api/audit-logs", async (request, reply) => {
     const account = await requireAuthenticatedUser(request, reply, database);
     if (!account) return;
-    if (account.role !== "SUPERVISOR") {
+    if (!hasSupervisorAccess(account.role)) {
       return reply.code(403).send({ code: "AUDIT_LOGS_FORBIDDEN", message: "Este módulo é restrito a supervisores." });
     }
 

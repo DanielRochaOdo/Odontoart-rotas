@@ -1,3 +1,4 @@
+import { hasSupervisorAccess } from "../types/roles";
 import { createPortal } from "react-dom";
 import "./agenda-glass-v2.css";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -590,7 +591,7 @@ const buildEmptyAgendaFilters = () => ({
 
 export default function Agenda() {
   const { role, session } = useAuth();
-  const canAccess = role === "SUPERVISOR" || role === "ASSISTENTE";
+  const canAccess = hasSupervisorAccess(role) || role === "ASSISTENTE";
   const {
     filters: appliedFilters,
     setFilters: setAppliedFilters,
@@ -1045,10 +1046,10 @@ export default function Agenda() {
     visitDate,
   ]);
 
-  const canGenerate = role === "SUPERVISOR" || role === "ASSISTENTE";
-  const canEdit = role === "SUPERVISOR" || role === "ASSISTENTE";
-  const canManageInstruction = role === "SUPERVISOR";
-  const canGenerateSupervisorRoutes = role === "SUPERVISOR";
+  const canGenerate = hasSupervisorAccess(role) || role === "ASSISTENTE";
+  const canEdit = hasSupervisorAccess(role) || role === "ASSISTENTE";
+  const canManageInstruction = hasSupervisorAccess(role);
+  const canGenerateSupervisorRoutes = hasSupervisorAccess(role);
 
   useEffect(() => {
     if (!canGenerateSupervisorRoutes && generationTab === "SUPERVISOR") {
@@ -1824,7 +1825,7 @@ export default function Agenda() {
   const appliedSupervisorFlagFilters = appliedFilters.columns.supervisor_flag ?? [];
 
   const displayData = useMemo(() => {
-    if (role === "SUPERVISOR" && (supervisorFlagsLoading || supervisorFlagsError)) return [];
+    if (hasSupervisorAccess(role) && (supervisorFlagsLoading || supervisorFlagsError)) return [];
     const sortedRows =
       data.length <= 1 || !sorting[0] || sorting[0].id !== "obs"
         ? data
@@ -2009,7 +2010,7 @@ export default function Agenda() {
 
   const executeGenerateVisits = async () => {
     if (!canGenerate) return;
-    if (role === "SUPERVISOR" && (supervisorFlagsLoading || supervisorFlagsError)) {
+    if (hasSupervisorAccess(role) && (supervisorFlagsLoading || supervisorFlagsError)) {
       setGenerateMessage("O histórico de visitas de supervisão precisa ser carregado antes de gerar visitas.");
       return;
     }
@@ -2573,7 +2574,7 @@ export default function Agenda() {
           const row = info.row.original;
           const name = row.empresa ?? "-";
           const codigo = row.cod_1 ?? "-";
-          const supervisorFlag = role === "SUPERVISOR" ? supervisorFlagByAgendaId[row.id] : undefined;
+          const supervisorFlag = hasSupervisorAccess(role) ? supervisorFlagByAgendaId[row.id] : undefined;
           return (
             <div className="space-y-1">
               <div className={tableFlexWrapClass}>
@@ -2581,7 +2582,7 @@ export default function Agenda() {
                 <span className="inline-flex max-w-full shrink-0 items-center rounded-full bg-sea/10 px-1.5 py-0.5 text-[9px] font-semibold leading-tight text-sea">
                   COD {codigo}
                 </span>
-                {role === "SUPERVISOR" ? (
+                {hasSupervisorAccess(role) ? (
                   <span
                     title={getSupervisorFlagTooltip(supervisorFlag)}
                     aria-label={getSupervisorFlagTooltip(supervisorFlag)}
@@ -3316,12 +3317,12 @@ export default function Agenda() {
         </div>
       )}
 
-      {role === "SUPERVISOR" && supervisorFlagsLoading && (
+      {hasSupervisorAccess(role) && supervisorFlagsLoading && (
         <p className="rounded-xl border border-sea/20 bg-white px-4 py-3 text-sm text-ink/70" role="status">
           Carregando histórico de visitas de supervisão para os sinalizadores da Agenda...
         </p>
       )}
-      {role === "SUPERVISOR" && supervisorFlagsError && (
+      {hasSupervisorAccess(role) && supervisorFlagsError && (
         <div className="rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-800" role="alert">
           <p>Falha ao carregar o histórico de visitas de supervisão: {supervisorFlagsError}</p>
           <button
@@ -3610,7 +3611,7 @@ export default function Agenda() {
                 </p>
               </div>
               <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">
-                {role === "SUPERVISOR" ? (
+                {hasSupervisorAccess(role) ? (
                   <label className="flex flex-col gap-0.5">
                     <span className="text-[10px] font-semibold uppercase tracking-[0.12em] text-ink/60 dark:text-slate-300">
                       Flag supervisor
@@ -3898,7 +3899,7 @@ export default function Agenda() {
                     onClick={() => {
                       setGenerateMessage(null);
                       setInactiveCompaniesWarning(null);
-                      if (selectedSupervisorIds.length === 0 && role === "SUPERVISOR" && session?.user.id) {
+                      if (selectedSupervisorIds.length === 0 && hasSupervisorAccess(role) && session?.user.id) {
                         setSelectedSupervisorIds([session.user.id]);
                       }
                       setSupervisorReasonByAgendaId((prev) => {
@@ -4590,7 +4591,7 @@ export default function Agenda() {
                   !visitDate ||
                   inactiveWarningsLoading ||
                   Boolean(inactiveWarningsError) ||
-                  (role === "SUPERVISOR" && (supervisorFlagsLoading || Boolean(supervisorFlagsError))) ||
+                  (hasSupervisorAccess(role) && (supervisorFlagsLoading || Boolean(supervisorFlagsError))) ||
                   eventWarningsLoading ||
                   Boolean(eventWarningsError) ||
                   (hasInactiveWarning && !inactiveWarningChecked) ||
@@ -5414,7 +5415,7 @@ export default function Agenda() {
                             <span className="rounded-full bg-sea/10 px-2 py-0.5 text-[10px] font-semibold text-sea">
                               COD {row.cod_1 ?? "-"}
                             </span>
-                            {role === "SUPERVISOR" ? (
+                            {hasSupervisorAccess(role) ? (
                               <span
                                 title={getSupervisorFlagTooltip(supervisorFlagByAgendaId[row.id])}
                                 aria-label={getSupervisorFlagTooltip(supervisorFlagByAgendaId[row.id])}
@@ -5697,7 +5698,7 @@ export default function Agenda() {
                                 <span className="rounded-full bg-sea/10 px-2 py-0.5 text-[10px] font-semibold text-sea">
                                   COD {original.cod_1 ?? "-"}
                                 </span>
-                                {role === "SUPERVISOR" ? (
+                                {hasSupervisorAccess(role) ? (
                                   <span
                                     title={getSupervisorFlagTooltip(supervisorFlagByAgendaId[original.id])}
                                     aria-label={getSupervisorFlagTooltip(supervisorFlagByAgendaId[original.id])}

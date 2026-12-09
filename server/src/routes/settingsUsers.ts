@@ -1,3 +1,4 @@
+import { hasSupervisorAccess } from "../roles.js";
 import bcrypt from "bcryptjs";
 import type { FastifyInstance } from "fastify";
 import type { Pool, PoolClient } from "pg";
@@ -32,7 +33,7 @@ const updateProfileSchema = z.object({
 const ensureManageAccess = async (request: Parameters<typeof requireAuthenticatedUser>[0], reply: Parameters<typeof requireAuthenticatedUser>[1], database: Pool) => {
   const account = await requireAuthenticatedUser(request, reply, database);
   if (!account) return null;
-  if (account.role !== "SUPERVISOR" && account.role !== "ASSISTENTE") {
+  if (!hasSupervisorAccess(account.role) && account.role !== "ASSISTENTE") {
     reply.code(403).send({ code: "SETTINGS_USER_MANAGEMENT_FORBIDDEN", message: "Apenas supervisores e assistentes podem gerenciar contas." });
     return null;
   }
@@ -54,6 +55,7 @@ const profileProjection = `
 `;
 
 type ProfileUpdateResult =
+  | { kind: "admin-protected" }
   | { kind: "invalid-link"; code: string; message: string }
   | { kind: "missing-user" }
   | { kind: "updated"; data: Record<string, unknown> }
@@ -69,7 +71,7 @@ const validateProfileLinks = async (
     if (!supervisorId || vendorId) return { code: "INVALID_VENDOR_PROFILE", message: "Vendedor precisa estar vinculado a um supervisor." };
     const supervisor = await client.query(
       `SELECT 1 FROM public.profiles
-       WHERE id = $1::uuid AND role = 'SUPERVISOR' AND is_inactive = false AND deleted_at IS NULL
+       WHERE id = $1::uuid AND role IN ('SUPERVISOR', 'ADMIN') AND is_inactive = false AND deleted_at IS NULL
        FOR KEY SHARE`,
       [supervisorId],
     );
@@ -212,6 +214,7 @@ export const registerSettingsUserRoutes = (app: FastifyInstance, database: Pool)
       );
       const current = currentResult.rows[0];
       if (!current) return null;
+      if (current.role === "ADMIN" && account.role !== "ADMIN") return { kind: "admin-protected" as const };
       const payload = parsed.data;
       const supervisorId = current.role === "VENDEDOR" ? payload.supervisor_id : null;
       const vendorId = current.role === "VENDEDOR" ? payload.vendedor_id : null;
@@ -289,6 +292,7 @@ export const registerSettingsUserRoutes = (app: FastifyInstance, database: Pool)
       throw error;
     }
     if (!updated) return reply.code(404).send({ code: "PROFILE_NOT_FOUND", message: "Perfil não encontrado." });
+    if (updated.kind === "admin-protected") return reply.code(403).send({ code: "ADMIN_PROFILE_PROTECTED", message: "Somente administradores podem editar os dados de uma conta ADMIN." });
     if (updated.kind === "invalid-link") return reply.code(400).send({ code: updated.code, message: updated.message });
     if (updated.kind === "missing-user") return reply.code(409).send({ code: "PROFILE_USER_MISSING", message: "O perfil não possui uma conta vinculada para atualizar credenciais." });
     return reply.send({ profile: updated.data });

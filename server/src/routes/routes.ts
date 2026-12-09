@@ -1,3 +1,4 @@
+import { hasSupervisorAccess } from "../roles.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool } from "pg";
 import { z } from "zod";
@@ -22,7 +23,7 @@ const routeStopBodySchema = z.object({
 }).strict();
 
 const canManageRoutes = (account: AuthenticatedAccount) =>
-  account.role === "SUPERVISOR" || account.role === "ASSISTENTE";
+  hasSupervisorAccess(account.role) || account.role === "ASSISTENTE";
 
 const requireRouteManager = (account: AuthenticatedAccount, reply: FastifyReply) => {
   if (canManageRoutes(account)) return true;

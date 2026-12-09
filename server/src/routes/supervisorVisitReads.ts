@@ -1,3 +1,4 @@
+import { hasSupervisorAccess } from "../roles.js";
 import type { FastifyInstance } from "fastify";
 import type { Pool } from "pg";
 import { z } from "zod";
@@ -25,7 +26,7 @@ export const registerSupervisorVisitReadRoutes = (app: FastifyInstance, database
   app.post("/api/agenda/supervisor-visit-data", async (request, reply) => {
     const account = await requireAuthenticatedUser(request, reply, database);
     if (!account) return;
-    if (account.role !== "SUPERVISOR" && account.role !== "ASSISTENTE") {
+    if (!hasSupervisorAccess(account.role) && account.role !== "ASSISTENTE") {
       return reply.code(403).send({
         code: "SUPERVISOR_VISIT_READ_FORBIDDEN",
         message: "Apenas supervisores e assistentes podem consultar o histórico de visitas de supervisão.",
@@ -42,7 +43,7 @@ export const registerSupervisorVisitReadRoutes = (app: FastifyInstance, database
     }
 
     const supervisorUserId = parsed.data.supervisor_user_id ?? null;
-    if (account.role === "SUPERVISOR" && supervisorUserId && supervisorUserId !== account.id) {
+    if (hasSupervisorAccess(account.role) && supervisorUserId && supervisorUserId !== account.id) {
       return reply.code(403).send({
         code: "SUPERVISOR_VISIT_READ_SCOPE_FORBIDDEN",
         message: "Um supervisor só pode consultar as visitas vinculadas ao próprio usuário.",

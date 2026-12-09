@@ -1,3 +1,4 @@
+import { hasSupervisorAccess } from "../roles.js";
 import type { FastifyInstance } from "fastify";
 import type { Pool } from "pg";
 import { persistEmpresa, queueCandidateFor } from "../empresaPersistence.js";
@@ -11,7 +12,7 @@ export const registerEmpresaCreationRoutes = (app: FastifyInstance, database: Po
     if (!requireSameOrigin(request, reply)) return;
     const account = await requireAuthenticatedUser(request, reply, database);
     if (!account) return;
-    if (account.role !== "SUPERVISOR" && account.role !== "ASSISTENTE") {
+    if (!hasSupervisorAccess(account.role) && account.role !== "ASSISTENTE") {
       return reply.code(403).send({ code: "EMPRESA_CREATE_FORBIDDEN", message: "Apenas supervisores e assistentes podem cadastrar empresas." });
     }
 

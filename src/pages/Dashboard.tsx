@@ -1,3 +1,4 @@
+import { hasSupervisorAccess } from "../types/roles";
 import { useEffect, useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight, LoaderCircle } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
@@ -445,8 +446,8 @@ export default function Dashboard() {
   const [actionClientsError, setActionClientsError] = useState<string | null>(null);
 
   const isVendor = role === "VENDEDOR";
-  const canSelectSupervisor = role === "SUPERVISOR" || role === "ASSISTENTE";
-  const canViewTeamStats = role === "SUPERVISOR" || role === "ASSISTENTE";
+  const canSelectSupervisor = hasSupervisorAccess(role) || role === "ASSISTENTE";
+  const canViewTeamStats = hasSupervisorAccess(role) || role === "ASSISTENTE";
   const activeSupervisorId = selectedSupervisorId === "all" ? null : selectedSupervisorId;
   const activeVendorId = selectedVendorId === "all" ? null : selectedVendorId;
   const activeVendorName = useMemo(() => {
@@ -774,7 +775,7 @@ export default function Dashboard() {
           role: role ?? "",
         });
         const list = profileRows
-          .filter((item) => item.role === "SUPERVISOR")
+          .filter((item) => hasSupervisorAccess(item.role))
           .map((item) => {
             if (!item.id || !item.user_id) throw new Error("Perfil de supervisor retornado sem identificadores.");
             return { id: item.id, user_id: item.user_id, display_name: item.display_name };
@@ -785,12 +786,12 @@ export default function Dashboard() {
         setSupervisores(list);
         setSelectedSupervisorId((prev) => {
           if (prev && prev !== "") return prev;
-          if (role === "SUPERVISOR" && profile?.id) return profile.id;
+          if (hasSupervisorAccess(role) && profile?.id) return profile.id;
           return "all";
         });
         setSupervisorVisitFilterUserId((prev) => {
           if (prev && prev !== "all" && list.some((item) => item.user_id === prev)) return prev;
-          if (role === "SUPERVISOR" && session?.user.id) return session.user.id;
+          if (hasSupervisorAccess(role) && session?.user.id) return session.user.id;
           return "all";
         });
       } catch (loadError) {

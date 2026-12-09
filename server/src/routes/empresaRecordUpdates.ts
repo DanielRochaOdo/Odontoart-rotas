@@ -1,3 +1,4 @@
+import { hasSupervisorAccess } from "../roles.js";
 import type { FastifyInstance } from "fastify";
 import type { Pool } from "pg";
 import { z } from "zod";
@@ -72,7 +73,7 @@ export const registerEmpresaRecordUpdateRoutes = (app: FastifyInstance, database
     if (!requireSameOrigin(request, reply)) return;
     const account = await requireAuthenticatedUser(request, reply, database);
     if (!account) return;
-    if (account.role !== "SUPERVISOR") {
+    if (!hasSupervisorAccess(account.role)) {
       return reply.code(403).send({ code: "EMPRESA_UPDATE_FORBIDDEN", message: "Apenas supervisores podem editar empresas." });
     }
 

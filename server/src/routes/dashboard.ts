@@ -1,3 +1,4 @@
+import { hasSupervisorAccess } from "../roles.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool, QueryResultRow } from "pg";
 import { z } from "zod";
@@ -43,7 +44,7 @@ const companyLookupBodySchema = z.object({
 const readDashboardAccount = async (request: FastifyRequest, reply: FastifyReply, database: Pool) => {
   const account = await requireAuthenticatedUser(request, reply, database);
   if (!account) return null;
-  if (account.role !== "SUPERVISOR" && account.role !== "ASSISTENTE" && account.role !== "VENDEDOR") {
+  if (!hasSupervisorAccess(account.role) && account.role !== "ASSISTENTE" && account.role !== "VENDEDOR") {
     reply.code(403).send({ code: "DASHBOARD_FORBIDDEN", message: "Perfil sem acesso ao painel." });
     return null;
   }
@@ -128,7 +129,7 @@ export const registerDashboardRoutes = (app: FastifyInstance, database: Pool) =>
       if (supervisorProfileId) {
         const supervisor = await client.query(
           `SELECT 1 FROM public.profiles
-           WHERE id = $1::uuid AND role = 'SUPERVISOR'
+           WHERE id = $1::uuid AND role IN ('SUPERVISOR', 'ADMIN')
              AND is_inactive = false AND deleted_at IS NULL`,
           [supervisorProfileId],
         );
@@ -324,7 +325,7 @@ export const registerDashboardRoutes = (app: FastifyInstance, database: Pool) =>
       SELECT p.id, p.user_id, p.display_name, p.role, p.supervisor_id
       FROM public.profiles p
       WHERE p.deleted_at IS NULL AND p.is_inactive = false
-        AND p.role IN ('VENDEDOR', 'SUPERVISOR')
+        AND p.role IN ('VENDEDOR', 'SUPERVISOR', 'ADMIN')
       ORDER BY p.id
     `);
     return readDataResponse(reply, data);

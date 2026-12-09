@@ -1,3 +1,4 @@
+import { hasSupervisorAccess } from "../roles.js";
 import type { FastifyInstance } from "fastify";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
@@ -31,7 +32,7 @@ const reconcileSchema = z.object({ codigo: z.string().trim().min(1).max(100) }).
 const requireFilaManager = async (request: Parameters<typeof requireAuthenticatedUser>[0], reply: Parameters<typeof requireAuthenticatedUser>[1], database: Pool) => {
   const account = await requireAuthenticatedUser(request, reply, database);
   if (!account) return null;
-  if (account.role !== "SUPERVISOR" && account.role !== "ASSISTENTE") {
+  if (!hasSupervisorAccess(account.role) && account.role !== "ASSISTENTE") {
     reply.code(403).send({ code: "FILA_FORBIDDEN", message: "Apenas supervisores e assistentes podem gerenciar a Fila." });
     return null;
   }

@@ -1,3 +1,4 @@
+import { hasSupervisorAccess } from "../roles.js";
 import type { FastifyInstance } from "fastify";
 import type { Pool } from "pg";
 import { z } from "zod";
@@ -91,7 +92,7 @@ export const registerEmpresaUpdateRoutes = (app: FastifyInstance, database: Pool
     if (!requireSameOrigin(request, reply)) return;
     const account = await requireAuthenticatedUser(request, reply, database);
     if (!account) return;
-    if (account.role !== "SUPERVISOR" && account.role !== "ASSISTENTE") {
+    if (!hasSupervisorAccess(account.role) && account.role !== "ASSISTENTE") {
       return reply.code(403).send({
         code: "EMPRESA_UPDATE_FORBIDDEN",
         message: "Apenas supervisores e assistentes podem editar empresas.",
@@ -110,7 +111,7 @@ export const registerEmpresaUpdateRoutes = (app: FastifyInstance, database: Pool
         issues: parsed.error.issues.map(({ path, code }) => ({ path, code })),
       });
     }
-    if (parsed.data.instruction_visit_id && account.role !== "SUPERVISOR") {
+    if (parsed.data.instruction_visit_id && !hasSupervisorAccess(account.role)) {
       return reply.code(403).send({
         code: "EMPRESA_INSTRUCTION_UPDATE_FORBIDDEN",
         message: "Apenas supervisores podem alterar instruções de visita.",

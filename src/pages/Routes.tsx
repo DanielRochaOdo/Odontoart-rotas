@@ -1,4 +1,5 @@
-﻿import { useEffect, useMemo, useState } from "react";
+import { hasSupervisorAccess } from "../types/roles";
+import { useEffect, useMemo, useState } from "react";
 import { ExternalLink, Plus, Trash } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import {
@@ -52,7 +53,7 @@ export default function Routes() {
   const [newRoute, setNewRoute] = useState({ name: "", date: "", assigned_to_user_id: "" });
   const [newStop, setNewStop] = useState({ cliente_id: "", stop_order: "", notes: "" });
 
-  const canEdit = role === "SUPERVISOR" || role === "ASSISTENTE";
+  const canEdit = hasSupervisorAccess(role) || role === "ASSISTENTE";
 
   useEffect(() => {
     if (!canEdit) {

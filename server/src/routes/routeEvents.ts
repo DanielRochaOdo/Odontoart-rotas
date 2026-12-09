@@ -1,3 +1,4 @@
+import { hasSupervisorAccess } from "../roles.js";
 import type { FastifyInstance } from "fastify";
 import type { Pool } from "pg";
 import { z } from "zod";
@@ -19,7 +20,7 @@ const eventBodySchema = z.object({
 }).strict();
 const eventIdSchema = z.object({ eventId: z.uuid() }).strict();
 
-const canManageRouteEvents = (role: string) => role === "SUPERVISOR" || role === "ASSISTENTE";
+const canManageRouteEvents = (role: string) => hasSupervisorAccess(role) || role === "ASSISTENTE";
 
 export const registerRouteEventRoutes = (app: FastifyInstance, database: Pool) => {
   app.get("/api/route-events", async (request, reply) => {

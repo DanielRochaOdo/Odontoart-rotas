@@ -1,3 +1,4 @@
+import { hasSupervisorAccess } from "../roles.js";
 import type { FastifyInstance } from "fastify";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
@@ -50,7 +51,7 @@ type AuditRecord = {
 
 type ProfileRow = {
   user_id: string;
-  role: "VENDEDOR" | "SUPERVISOR" | "ASSISTENTE";
+  role: "VENDEDOR" | "SUPERVISOR" | "ASSISTENTE" | "ADMIN";
   display_name: string | null;
   supervisor_name: string | null;
 };
@@ -99,7 +100,7 @@ export const registerAgendaVisitGenerationRoutes = (app: FastifyInstance, databa
     if (!requireSameOrigin(request, reply)) return;
     const account = await requireAuthenticatedUser(request, reply, database);
     if (!account) return;
-    if (account.role !== "SUPERVISOR" && account.role !== "ASSISTENTE") {
+    if (!hasSupervisorAccess(account.role) && account.role !== "ASSISTENTE") {
       return reply.code(403).send({ code: "AGENDA_GENERATION_FORBIDDEN", message: "Apenas supervisores e assistentes podem gerar visitas." });
     }
 
@@ -111,7 +112,7 @@ export const registerAgendaVisitGenerationRoutes = (app: FastifyInstance, databa
         issues: parsed.error.issues.map(({ path, code }) => ({ path, code })),
       });
     }
-    if (parsed.data.generation_type === "SUPERVISOR" && account.role !== "SUPERVISOR") {
+    if (parsed.data.generation_type === "SUPERVISOR" && !hasSupervisorAccess(account.role)) {
       return reply.code(403).send({ code: "SUPERVISOR_GENERATION_FORBIDDEN", message: "Somente supervisores podem gerar visitas de relacionamento." });
     }
     try {
@@ -143,7 +144,7 @@ export const registerAgendaVisitGenerationRoutes = (app: FastifyInstance, databa
         );
         if (profilesResult.rows.length !== assigneeIds.length || profilesResult.rows.some((profile) =>
           !profile.role || profile.is_inactive || profile.deleted_at !== null ||
-          (parsed.data.generation_type === "VENDEDOR" ? profile.role !== "VENDEDOR" : profile.role !== "SUPERVISOR")
+          (parsed.data.generation_type === "VENDEDOR" ? profile.role !== "VENDEDOR" : !hasSupervisorAccess(profile.role))
         )) {
           throw new GenerationConflict(
             "AGENDA_ASSIGNEE_INVALID",

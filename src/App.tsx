@@ -11,6 +11,7 @@ const AceiteDigital = lazy(() => import("./pages/AceiteDigital"));
 const Clientes = lazy(() => import("./pages/Clientes"));
 const Fila = lazy(() => import("./pages/Fila"));
 const Settings = lazy(() => import("./pages/Settings"));
+const Sync = lazy(() => import("./pages/Sync"));
 const Logs = lazy(() => import("./pages/Logs"));
 const KPI = lazy(() => import("./pages/KPI"));
 const Novidades = lazy(() => import("./pages/Novidades"));
@@ -41,6 +42,7 @@ function AppRoutes() {
             <Route path="kpi" element={<KPI />} />
             <Route path="novidades" element={<Novidades />} />
             <Route path="configuracoes" element={<Settings />} />
+            <Route path="sync" element={<Sync />} />
             <Route path="logs" element={<Logs />} />
           </Route>
         </Route>

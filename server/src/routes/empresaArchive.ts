@@ -1,3 +1,4 @@
+import { hasSupervisorAccess } from "../roles.js";
 import bcrypt from "bcryptjs";
 import type { FastifyInstance } from "fastify";
 import type { Pool } from "pg";
@@ -15,7 +16,7 @@ export const registerEmpresaArchiveRoutes = (app: FastifyInstance, database: Poo
 
     const account = await requireAuthenticatedUser(request, reply, database);
     if (!account) return;
-    if (account.role !== "SUPERVISOR") {
+    if (!hasSupervisorAccess(account.role)) {
       return reply.code(403).send({ code: "EMPRESA_ARCHIVE_FORBIDDEN", message: "Apenas supervisores podem arquivar empresas." });
     }
 

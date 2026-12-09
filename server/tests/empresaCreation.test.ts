@@ -56,7 +56,7 @@ const setup = async (role: string, inactive = false) => {
   return { app, database, client, writes };
 };
 
-for (const role of ["ASSISTENTE", "SUPERVISOR"]) {
+for (const role of ["ASSISTENTE", "SUPERVISOR", "ADMIN"]) {
   test(`${role} can create a company with its audit record`, async (t) => {
     const { app, writes, client } = await setup(role);
     t.after(() => app.close());

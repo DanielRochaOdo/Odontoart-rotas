@@ -1,3 +1,4 @@
+import { hasSupervisorAccess } from "../roles.js";
 import type { FastifyInstance } from "fastify";
 import type { Pool } from "pg";
 import { z } from "zod";
@@ -67,7 +68,7 @@ export const registerAgendaCompanyRoutes = (app: FastifyInstance, database: Pool
   app.post("/api/agenda/companies/filter-options", async (request, reply) => {
     const account = await requireAuthenticatedUser(request, reply, database);
     if (!account) return;
-    if (account.role !== "SUPERVISOR" && account.role !== "ASSISTENTE") {
+    if (!hasSupervisorAccess(account.role) && account.role !== "ASSISTENTE") {
       return reply.code(403).send({
         code: "AGENDA_FILTER_OPTIONS_FORBIDDEN",
         message: "Apenas supervisores e assistentes podem consultar os filtros da Agenda.",
@@ -108,7 +109,7 @@ export const registerAgendaCompanyRoutes = (app: FastifyInstance, database: Pool
           SELECT 'supervisor', p.display_name
           FROM public.profiles p
           WHERE 'supervisor' = ANY($1::text[])
-            AND p.role = 'SUPERVISOR'
+            AND p.role IN ('SUPERVISOR', 'ADMIN')
             AND p.is_inactive IS NOT TRUE
             AND NULLIF(btrim(p.display_name), '') IS NOT NULL
         ), aggregated AS (
@@ -134,7 +135,7 @@ export const registerAgendaCompanyRoutes = (app: FastifyInstance, database: Pool
   app.post("/api/agenda/companies/page", async (request, reply) => {
     const account = await requireAuthenticatedUser(request, reply, database);
     if (!account) return;
-    if (account.role !== "SUPERVISOR" && account.role !== "ASSISTENTE") {
+    if (!hasSupervisorAccess(account.role) && account.role !== "ASSISTENTE") {
       return reply.code(403).send({
         code: "AGENDA_COMPANY_PAGE_FORBIDDEN",
         message: "Apenas supervisores e assistentes podem consultar a página da Agenda.",
@@ -235,7 +236,7 @@ export const registerAgendaCompanyRoutes = (app: FastifyInstance, database: Pool
               AND v.completed_at IS NOT NULL
               AND v.visit_date IS NOT NULL
               AND (
-                $15::text <> 'SUPERVISOR'
+                $15::text NOT IN ('SUPERVISOR', 'ADMIN')
                 OR v.assigned_to_user_id = $16::uuid
                 OR EXISTS (
                   SELECT 1
@@ -357,7 +358,7 @@ export const registerAgendaCompanyRoutes = (app: FastifyInstance, database: Pool
                   AND assigned_visit.assigned_to_user_id IN (
                     SELECT supervisor.user_id
                     FROM public.profiles supervisor
-                    WHERE supervisor.role = 'SUPERVISOR'
+                    WHERE supervisor.role IN ('SUPERVISOR', 'ADMIN')
                       AND supervisor.is_inactive IS NOT TRUE
                       AND upper(regexp_replace(btrim(supervisor.display_name), '[[:space:]]+', ' ', 'g')) = ANY($10::text[])
                     UNION
@@ -367,13 +368,13 @@ export const registerAgendaCompanyRoutes = (app: FastifyInstance, database: Pool
                       AND vendor.supervisor_id IN (
                         SELECT supervisor.id
                         FROM public.profiles supervisor
-                        WHERE supervisor.role = 'SUPERVISOR'
+                        WHERE supervisor.role IN ('SUPERVISOR', 'ADMIN')
                           AND supervisor.is_inactive IS NOT TRUE
                           AND upper(regexp_replace(btrim(supervisor.display_name), '[[:space:]]+', ' ', 'g')) = ANY($10::text[])
                         UNION
                         SELECT supervisor.user_id
                         FROM public.profiles supervisor
-                        WHERE supervisor.role = 'SUPERVISOR'
+                        WHERE supervisor.role IN ('SUPERVISOR', 'ADMIN')
                           AND supervisor.is_inactive IS NOT TRUE
                           AND upper(regexp_replace(btrim(supervisor.display_name), '[[:space:]]+', ' ', 'g')) = ANY($10::text[])
                       )

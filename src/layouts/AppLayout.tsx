@@ -16,9 +16,10 @@ import {
   ChartNoAxesCombined,
   ListChecks,
   Megaphone,
+  RefreshCw,
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
-import { ROLE_LABELS } from "../types/roles";
+import { canAccessRoles, ROLE_LABELS, type UserRole } from "../types/roles";
 import PwaInstallHint from "../components/PwaInstallHint";
 import { useAutoFormDraftPersistence } from "../hooks/useAutoFormDraftPersistence";
 import { useLocalStorageState } from "../hooks/useLocalStorageState";
@@ -30,7 +31,7 @@ type NavItem = {
   label: string;
   to: string;
   icon: typeof LayoutDashboard;
-  roles?: Array<"SUPERVISOR" | "ASSISTENTE" | "VENDEDOR">;
+  roles?: UserRole[];
 };
 
 const navItems: NavItem[] = [
@@ -42,6 +43,7 @@ const navItems: NavItem[] = [
   { label: "Fila", to: "/fila", icon: ListChecks, roles: ["SUPERVISOR", "ASSISTENTE"] },
   { label: "KPI", to: "/kpi", icon: ChartNoAxesCombined, roles: ["SUPERVISOR", "ASSISTENTE"] },
   { label: "Logs", to: "/logs", icon: History, roles: ["SUPERVISOR"] },
+  { label: "Sync", to: "/sync", icon: RefreshCw, roles: ["ADMIN"] },
   { label: "Novidades", to: "/novidades", icon: Megaphone, roles: ["SUPERVISOR", "ASSISTENTE", "VENDEDOR"] },
   { label: "Configurações", to: "/configuracoes", icon: Settings, roles: ["SUPERVISOR", "ASSISTENTE"] },
 ];
@@ -101,7 +103,7 @@ export default function AppLayout() {
   const visibleNavItems = useMemo(
     () =>
       navItems.filter((item) => {
-        if (item.roles && (!role || !item.roles.includes(role))) return false;
+        if (item.roles && !canAccessRoles(role, item.roles)) return false;
         return true;
       }),
     [role],
@@ -109,9 +111,9 @@ export default function AppLayout() {
   const mobilePrimaryPaths = isVendor
     ? ["/dashboard", "/visitas", "/aceite-digital"]
     : ["/dashboard", "/agenda", "/visitas", "/fila"];
-  const mobileMoreItems = isVendor ? [] : ["/clientes", "/kpi", "/novidades", "/configuracoes", "/logs"]
+  const mobileMoreItems = isVendor ? [] : ["/clientes", "/kpi", "/sync", "/novidades", "/configuracoes", "/logs"]
     .flatMap((path) => visibleNavItems.filter((item) => item.to === path))
-    .map((item) => item.to === "/logs" ? { ...item, badge: "Somente supervisor" } : item);
+    .map((item) => item.to === "/sync" ? { ...item, badge: "Somente admin" } : item);
   const isDarkTheme = theme === "dark";
 
   return (

@@ -1,3 +1,4 @@
+import { hasSupervisorAccess } from "../types/roles";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, BarChart3, Building2, CalendarDays, Check, CheckCircle2, Download, Filter, MapPinned, TrendingUp, Users } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
@@ -503,7 +504,7 @@ export default function DashboardEstrategico() {
 function DashboardEstrategicoForUser() {
   const { role, session } = useAuth();
   const isVendor = role === "VENDEDOR";
-  const canViewTeam = role === "SUPERVISOR" || role === "ASSISTENTE";
+  const canViewTeam = hasSupervisorAccess(role) || role === "ASSISTENTE";
   const visibleTabs = isVendor ? TABS.filter((item) => item.key === "visao") : TABS;
 
   const monthStart = toYmd(startOfMonth(new Date()));
@@ -651,7 +652,7 @@ function DashboardEstrategicoForUser() {
         const supervisorNames = new Map<string, string>();
         for (const profile of profiles) {
           if (profile.user_id) names.set(profile.user_id, profile.display_name ?? profile.user_id);
-          if (profile.role === "SUPERVISOR" && profile.id) supervisorNames.set(profile.id, profile.display_name ?? profile.user_id ?? profile.id);
+          if (hasSupervisorAccess(profile.role) && profile.id) supervisorNames.set(profile.id, profile.display_name ?? profile.user_id ?? profile.id);
           if (profile.role === "VENDEDOR" && profile.user_id && profile.supervisor_id) vendorSupervisors.set(profile.user_id, profile.supervisor_id);
         }
         setVisits(current);

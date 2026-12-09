@@ -2,6 +2,19 @@
 
 Este guia explica, de forma simples, o que cada perfil pode fazer no sistema.
 
+## Perfil: ADMIN e módulo Sync
+
+- ADMIN possui os mesmos privilégios operacionais de SUPERVISOR.
+- Somente ADMIN acessa o módulo **Sync**, pela rota `/sync`, no menu principal ou em **Mais** no celular.
+- A antiga aba Sincronização ERP foi removida de Configurações. As APIs de sincronização também exigem ADMIN, inclusive quando existe uma liberação anterior válida.
+- ADMIN não aparece como opção de criação ou alteração de perfil no sistema. A atribuição e a remoção desse perfil são feitas exclusivamente por SQL com a credencial proprietária do banco.
+- Supervisores e assistentes não podem alterar dados ou credenciais de uma conta ADMIN pela API de usuários.
+- A senha adicional de liberação do ERP continua necessária no Sync.
+
+Para atribuir o perfil no PostgreSQL nativo, aplique a migration `019_admin_role.sql` e execute [definir_admin.sql](docs/sql/definir_admin.sql), substituindo o e-mail indicado. Nenhuma conta é promovida pela migration. O script encerra as sessões da conta para que ela entre novamente com o novo perfil.
+
+Esta etapa separa o módulo e suas permissões, preservando a operação atual por códigos/arquivo. A sincronização geral em segundo plano, a persistência dos reajustes e a tela aprovada de acompanhamento serão implementadas na etapa seguinte.
+
 ## Como usar este guia
 - Se o modulo aparece no seu menu, voce pode usar.
 - Se o modulo nao aparece, seu perfil nao tem acesso (ou e acesso de consulta por link direto).

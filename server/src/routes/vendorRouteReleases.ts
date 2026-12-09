@@ -1,3 +1,4 @@
+import { hasSupervisorAccess } from "../roles.js";
 import type { FastifyInstance } from "fastify";
 import type { Pool } from "pg";
 import { z } from "zod";
@@ -29,7 +30,7 @@ const releaseParamsSchema = z.object({
   vendorUserId: z.string().uuid(),
   releaseDate: z.iso.date(),
 }).strict();
-const canManage = (role: string) => role === "SUPERVISOR" || role === "ASSISTENTE";
+const canManage = (role: string) => hasSupervisorAccess(role) || role === "ASSISTENTE";
 
 export const registerVendorRouteReleaseRoutes = (app: FastifyInstance, database: Pool) => {
   app.get("/api/vendor-route-releases", async (request, reply) => {

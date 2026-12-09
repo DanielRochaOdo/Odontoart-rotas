@@ -1,3 +1,4 @@
+import { hasSupervisorAccess } from "../roles.js";
 import type { FastifyInstance } from "fastify";
 import type { Pool } from "pg";
 import { z } from "zod";
@@ -18,7 +19,7 @@ export const registerEmpresaImportRoutes = (app: FastifyInstance, database: Pool
     if (!requireSameOrigin(request, reply)) return;
     const account = await requireAuthenticatedUser(request, reply, database);
     if (!account) return;
-    if (account.role !== "SUPERVISOR") {
+    if (!hasSupervisorAccess(account.role)) {
       return reply.code(403).send({ code: "EMPRESA_IMPORT_FORBIDDEN", message: "Apenas supervisores podem importar empresas." });
     }
 

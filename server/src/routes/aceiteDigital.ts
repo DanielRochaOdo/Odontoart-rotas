@@ -1,3 +1,4 @@
+import { hasSupervisorAccess } from "../roles.js";
 import type { FastifyInstance } from "fastify";
 import type { Pool } from "pg";
 import { z } from "zod";
@@ -87,7 +88,7 @@ export const registerAcceptanceRoutes = (app: FastifyInstance, database: Pool) =
   app.get("/api/aceite-digital/summary", async (request, reply) => {
     const account = await requireAuthenticatedUser(request, reply, database);
     if (!account) return;
-    if (account.role !== "SUPERVISOR" && account.role !== "ASSISTENTE") {
+    if (!hasSupervisorAccess(account.role) && account.role !== "ASSISTENTE") {
       return reply.code(403).send({ code: "ACCEPTANCE_SUMMARY_FORBIDDEN", message: "Apenas supervisores e assistentes podem consultar o resumo." });
     }
 

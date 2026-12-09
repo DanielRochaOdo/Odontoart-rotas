@@ -1,3 +1,4 @@
+import { hasSupervisorAccess } from "../roles.js";
 import type { FastifyInstance } from "fastify";
 import type { Pool } from "pg";
 import { z } from "zod";
@@ -26,7 +27,7 @@ export const registerVisitSchedulingRoutes = (app: FastifyInstance, database: Po
     if (!requireSameOrigin(request, reply)) return;
     const account = await requireAuthenticatedUser(request, reply, database);
     if (!account) return;
-    if (account.role !== "SUPERVISOR" && account.role !== "ASSISTENTE") {
+    if (!hasSupervisorAccess(account.role) && account.role !== "ASSISTENTE") {
       return reply.code(403).send({ code: "VISIT_SCHEDULE_FORBIDDEN", message: "Apenas supervisores e assistentes podem remanejar visitas." });
     }
 
@@ -63,7 +64,7 @@ export const registerVisitSchedulingRoutes = (app: FastifyInstance, database: Po
         const profile = assignee.rows[0];
         if (!profile) return { kind: "assignee-not-found" as const };
         const allowedRole = isSupervisorVisit
-          ? profile.role === "VENDEDOR" || profile.role === "SUPERVISOR"
+          ? profile.role === "VENDEDOR" || hasSupervisorAccess(profile.role)
           : profile.role === "VENDEDOR";
         if (!allowedRole) return { kind: "assignee-role-invalid" as const };
         const assigneeName = profile.display_name ?? parsed.data.assigned_to_user_id;
@@ -136,12 +137,12 @@ export const registerVisitSchedulingRoutes = (app: FastifyInstance, database: Po
                UNION
                SELECT p.user_id
                FROM public.profiles p
-               WHERE p.role = 'SUPERVISOR'
+               WHERE p.role IN ('SUPERVISOR', 'ADMIN')
                  AND p.user_id = ANY($2::uuid[])
              ) candidates`,
             [
               params.data.visitId,
-              [previous.assigned_to_user_id, parsed.data.assigned_to_user_id, account.role === "SUPERVISOR" ? account.id : null]
+              [previous.assigned_to_user_id, parsed.data.assigned_to_user_id, hasSupervisorAccess(account.role) ? account.id : null]
                 .filter((id): id is string => typeof id === "string"),
             ],
           );

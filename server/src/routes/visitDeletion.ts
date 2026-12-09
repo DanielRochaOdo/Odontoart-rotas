@@ -1,3 +1,4 @@
+import { hasSupervisorAccess } from "../roles.js";
 import type { FastifyInstance } from "fastify";
 import type { Pool } from "pg";
 import { withTransaction } from "../transaction.js";
@@ -13,7 +14,7 @@ export const registerVisitDeletionRoutes = (app: FastifyInstance, database: Pool
     if (!requireSameOrigin(request, reply)) return;
     const account = await requireAuthenticatedUser(request, reply, database);
     if (!account) return;
-    if (account.role !== "SUPERVISOR" && account.role !== "ASSISTENTE") {
+    if (!hasSupervisorAccess(account.role) && account.role !== "ASSISTENTE") {
       return reply.code(403).send({ code: "VISIT_DELETE_FORBIDDEN", message: "Apenas supervisores e assistentes podem remover visitas." });
     }
 

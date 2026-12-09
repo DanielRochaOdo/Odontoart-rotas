@@ -1,3 +1,4 @@
+import { hasSupervisorAccess } from "../roles.js";
 import type { FastifyInstance } from "fastify";
 import type { Pool } from "pg";
 import { z } from "zod";
@@ -44,7 +45,7 @@ export const registerVisitAssignmentRoutes = (app: FastifyInstance, database: Po
     if (!requireSameOrigin(request, reply)) return;
     const account = await requireAuthenticatedUser(request, reply, database);
     if (!account) return;
-    if (account.role !== "SUPERVISOR" && account.role !== "ASSISTENTE") {
+    if (!hasSupervisorAccess(account.role) && account.role !== "ASSISTENTE") {
       return reply.code(403).send({ code: "VISIT_ASSIGNMENT_FORBIDDEN", message: "Apenas supervisores e assistentes podem adicionar responsáveis." });
     }
 
@@ -91,7 +92,7 @@ export const registerVisitAssignmentRoutes = (app: FastifyInstance, database: Po
       }
 
       const allowedRoles = seed.visit_type === "SUPERVISOR_RELACIONAMENTO"
-        ? new Set(["VENDEDOR", "SUPERVISOR"])
+        ? new Set(["VENDEDOR", "SUPERVISOR", "ADMIN"])
         : new Set(["VENDEDOR"]);
       if (selectedProfiles.rows.some((profile) => !allowedRoles.has(profile.role))) {
         return { kind: "assignee-role-invalid" as const };
@@ -104,14 +105,14 @@ export const registerVisitAssignmentRoutes = (app: FastifyInstance, database: Po
       const supervisorIds = Array.from(new Set([
         ...existingSupervisorLinks.rows.map(({ supervisor_user_id }) => supervisor_user_id),
         ...parsed.data.supervisor_user_ids,
-        ...(account.role === "SUPERVISOR" ? [account.id] : []),
-        ...selectedProfiles.rows.filter((profile) => profile.role === "SUPERVISOR").map(({ user_id }) => user_id),
+        ...(hasSupervisorAccess(account.role) ? [account.id] : []),
+        ...selectedProfiles.rows.filter((profile) => hasSupervisorAccess(profile.role)).map(({ user_id }) => user_id),
       ])).sort();
 
       if (seed.visit_type === "SUPERVISOR_RELACIONAMENTO" && supervisorIds.length > 0) {
         const activeSupervisors = await client.query<{ user_id: string }>(
           `SELECT user_id FROM public.profiles
-           WHERE user_id = ANY($1::uuid[]) AND role = 'SUPERVISOR' AND is_inactive = false`,
+           WHERE user_id = ANY($1::uuid[]) AND role IN ('SUPERVISOR', 'ADMIN') AND is_inactive = false`,
           [supervisorIds],
         );
         if (activeSupervisors.rows.length !== supervisorIds.length) return { kind: "supervisor-not-found" as const };

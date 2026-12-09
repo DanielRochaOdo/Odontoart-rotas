@@ -11,6 +11,7 @@
     "start:kpi-worker": "node dist/kpiSyncWorker.js",
     "dev": "tsx watch src/main.ts",
     "test:empresa-creation": "tsx --test tests/empresaCreation.test.ts",
+    "test:admin-access": "tsx --test tests/adminAccess.test.ts",
     "db:migrate": "node dist/migrate.js",
     "db:import": "node dist/import.js"
   },

@@ -1,3 +1,4 @@
+import { hasSupervisorAccess } from "../types/roles";
 import { useEffect, useMemo, useRef, useState } from "react";
 import "./kpi-glass-v2.css";
 import { createPortal } from "react-dom";
@@ -454,7 +455,7 @@ const TopCodesChartCard = ({
 
 export default function KPI() {
   const { role } = useAuth();
-  const canAccess = role === "SUPERVISOR" || role === "ASSISTENTE";
+  const canAccess = hasSupervisorAccess(role) || role === "ASSISTENTE";
 
   const [pdfError, setPdfError] = useState<string | null>(null);
   const [kpiCardDetailModal, setKpiCardDetailModal] = useState<KpiCardDetailModalState | null>(null);

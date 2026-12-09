@@ -1,3 +1,4 @@
+import { hasSupervisorAccess } from "../roles.js";
 import type { FastifyInstance } from "fastify";
 import type { Pool } from "pg";
 import { z } from "zod";
@@ -19,7 +20,7 @@ export const registerAgendaKpiImportRoutes = (app: FastifyInstance, database: Po
   app.get("/api/agenda/kpi-import-values", async (request, reply) => {
     const account = await requireAuthenticatedUser(request, reply, database);
     if (!account) return;
-    if (account.role !== "SUPERVISOR" && account.role !== "ASSISTENTE") {
+    if (!hasSupervisorAccess(account.role) && account.role !== "ASSISTENTE") {
       return reply.code(403).send({
         code: "KPI_IMPORT_READ_FORBIDDEN",
         message: "Apenas supervisores e assistentes podem consultar o histórico de importação do KPI.",

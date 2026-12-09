@@ -1,3 +1,4 @@
+import { hasSupervisorAccess } from "../types/roles";
 import { useEffect, useMemo, useRef, useState } from "react";
 import "../pages/fila-glass-v2.css";
 import { BellRing } from "lucide-react";
@@ -78,13 +79,13 @@ const getDisplayEmpresa = (row: FilaPendingNotificationRow) => {
 
 export default function FilaAlertsModal() {
   const { role, session } = useAuth();
-  if (!session || (role !== "SUPERVISOR" && role !== "ASSISTENTE")) return null;
+  if (!session || (!hasSupervisorAccess(role) && role !== "ASSISTENTE")) return null;
   return <FilaAlertsForUser key={`${session.user.id}:${role}`} />;
 }
 
 function FilaAlertsForUser() {
   const { role, session } = useAuth();
-  const canView = role === "SUPERVISOR" || role === "ASSISTENTE";
+  const canView = hasSupervisorAccess(role) || role === "ASSISTENTE";
   const currentUserId = session?.user.id ?? null;
   const [rows, setRows] = useState<FilaPendingNotificationRow[]>([]);
   const [loading, setLoading] = useState(false);

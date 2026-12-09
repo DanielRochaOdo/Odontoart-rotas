@@ -43,12 +43,12 @@ type SyncResult = {
   message: string | null;
 };
 
-const requireManager = async (request: FastifyRequest, reply: FastifyReply, database: Pool) => {
+const requireSyncAdmin = async (request: FastifyRequest, reply: FastifyReply, database: Pool) => {
   const account = await requireAuthenticatedUser(request, reply, database);
   if (!account) return null;
-  if (account.role !== "SUPERVISOR" && account.role !== "ASSISTENTE") {
+  if (account.role !== "ADMIN") {
     await writeErpSyncLog(database, account.id, "access", "denied", { reason: "role_not_allowed", role: account.role });
-    reply.code(403).send({ code: "ERP_SYNC_FORBIDDEN", message: "Acesso negado." });
+    reply.code(403).send({ code: "ERP_SYNC_FORBIDDEN", message: "O módulo Sync é exclusivo do administrador." });
     return null;
   }
   return account;
@@ -278,7 +278,7 @@ const summarize = (results: SyncResult[]) => ({
 export const registerErpSyncRoutes = (app: FastifyInstance, database: Pool, odontoartToken: string) => {
   app.post("/api/erp-sync/unlock", async (request, reply) => {
     if (!requireSameOrigin(request, reply)) return;
-    const account = await requireManager(request, reply, database);
+    const account = await requireSyncAdmin(request, reply, database);
     if (!account) return;
     const parsed = unlockSchema.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ code: "INVALID_ERP_SYNC_UNLOCK", message: "Informe a senha de liberação." });
@@ -315,7 +315,7 @@ export const registerErpSyncRoutes = (app: FastifyInstance, database: Pool, odon
 
   app.post("/api/erp-sync/lock", async (request, reply) => {
     if (!requireSameOrigin(request, reply)) return;
-    const account = await requireManager(request, reply, database);
+    const account = await requireSyncAdmin(request, reply, database);
     if (!account) return;
     const parsed = lockSchema.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ code: "INVALID_ERP_SYNC_LOCK", message: "O token da sessão de liberação é inválido." });
@@ -337,7 +337,7 @@ export const registerErpSyncRoutes = (app: FastifyInstance, database: Pool, odon
 
   app.post("/api/erp-sync/preview", async (request, reply) => {
     if (!requireSameOrigin(request, reply)) return;
-    const account = await requireManager(request, reply, database);
+    const account = await requireSyncAdmin(request, reply, database);
     if (!account) return;
     const parsed = previewSchema.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ code: "INVALID_ERP_SYNC_PREVIEW", message: "Os códigos e o token de liberação são inválidos.", details: parsed.error.issues });
@@ -368,7 +368,7 @@ export const registerErpSyncRoutes = (app: FastifyInstance, database: Pool, odon
 
   app.post("/api/erp-sync/execute-wave", async (request, reply) => {
     if (!requireSameOrigin(request, reply)) return;
-    const account = await requireManager(request, reply, database);
+    const account = await requireSyncAdmin(request, reply, database);
     if (!account) return;
     const parsed = executeSchema.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ code: "INVALID_ERP_SYNC_WAVE", message: "Os parâmetros da onda ERP são inválidos.", details: parsed.error.issues });

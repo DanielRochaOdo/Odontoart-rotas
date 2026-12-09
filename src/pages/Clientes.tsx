@@ -1,3 +1,4 @@
+import { hasSupervisorAccess } from "../types/roles";
 import { useEffect, useMemo, useRef, useState } from "react";
 import "./clientes-glass-v2.css";
 import type { Dispatch, SetStateAction } from "react";
@@ -1016,9 +1017,9 @@ const preserveFilialCommonFields = (
 export default function Clientes() {
   const initialViewState = useMemo(() => readClientesViewState(), []);
   const { role } = useAuth();
-  const canView = role === "SUPERVISOR" || role === "ASSISTENTE";
+  const canView = hasSupervisorAccess(role) || role === "ASSISTENTE";
   const canCreate = canView;
-  const canEdit = role === "SUPERVISOR";
+  const canEdit = hasSupervisorAccess(role);
   const canUseLocalResetTool = role === "ASSISTENTE";
 
   const [loading, setLoading] = useState(true);
