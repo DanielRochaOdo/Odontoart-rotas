@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import "./kpi-glass-v2.css";
 import { createPortal } from "react-dom";
 import { useAuth } from "../context/AuthContext";
+import { formatDateBr, formatDateTimeBr } from "../lib/dateFormat";
 import {
   fetchKpiMonthlyMovements,
   fetchKpiMovementRowsByRunId,
@@ -83,8 +84,8 @@ const isIsoDate = (value: string) => {
 
 const getDefaultKpiDateRange = () => {
   const now = new Date();
-  const end = new Date(now.getFullYear(), now.getMonth(), 0);
-  const start = new Date(end.getFullYear(), end.getMonth(), 1);
+  const start = new Date(now.getFullYear(), now.getMonth(), 1);
+  const end = new Date(now.getFullYear(), now.getMonth() + 1, 0);
   return { start: toLocalIsoDate(start), end: toLocalIsoDate(end) };
 };
 
@@ -149,34 +150,6 @@ const getRecentCompetences = (count = 12) => {
     const label = rawLabel.charAt(0).toLocaleUpperCase("pt-BR") + rawLabel.slice(1);
     return { value, label };
   });
-};
-
-const formatDateTime = (value: string | null | undefined) => {
-  if (!value) return "-";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat("pt-BR", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(date);
-};
-
-const formatLastSync = (value: string | null | undefined) => {
-  if (!value) return null;
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return null;
-  const parts = new Intl.DateTimeFormat("pt-BR", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).formatToParts(date);
-  const getPart = (type: Intl.DateTimeFormatPartTypes) => parts.find((part) => part.type === type)?.value ?? "";
-  return `${getPart("day")}/${getPart("month")}/${getPart("year")} as ${getPart("hour")}:${getPart("minute")} Hrs`;
 };
 
 const formatChartNumber = (value: number) =>
@@ -1016,8 +989,6 @@ export default function KPI() {
           movementLoadSequenceRef.current += 1;
           setCurrentMovementRows([]);
         } else {
-          setPeriodStartDate(banner.period_start_date);
-          setPeriodEndDate(banner.period_end_date);
           if (banner.status === "running") {
             nextDelayMs = 5_000;
             if (movementLoadKeyRef.current !== `running:${banner.id}`) {
@@ -1160,7 +1131,7 @@ export default function KPI() {
           </button>
         </div>
       </header>
-      <p className="rotas-kpi-v2-hint text-[11px] text-ink/55">Padrao: mes fechado anterior. O intervalo pode ter ate 366 dias.</p>
+      <p className="rotas-kpi-v2-hint text-[11px] text-ink/55">Por padrão, o período é o mês vigente. Você pode alterar as datas e clicar em Sincronizar para consultar outro período, de até 366 dias.</p>
       {periodError ? <p className="text-xs text-red-600">{periodError}</p> : null}
 
       <div className="rotas-kpi-v2-status rounded-2xl border border-sea/20 bg-white/90 p-3 text-xs text-ink/70">
@@ -1185,23 +1156,29 @@ export default function KPI() {
             {syncRunBanner.current_stage ? <p>Andamento: {getKpiStageLabel(syncRunBanner.current_stage)}</p> : null}
             {syncCurrentCodeDuration !== null ? <p>Tempo no codigo: {syncCurrentCodeDuration}s</p> : null}
             {syncRunBanner.current_attempt ? <p>Tentativa: {syncRunBanner.current_attempt}</p> : null}
-            {syncRunBanner.last_progress_at ? <p>Ultima atualizacao: {formatDateTime(syncRunBanner.last_progress_at)}</p> : null}
+            {syncRunBanner.last_progress_at ? <p>Última atualização: {formatDateTimeBr(syncRunBanner.last_progress_at)}</p> : null}
             {syncHealthWarning ? <p className="text-amber-700">{syncHealthWarning}</p> : null}
             <p>Falhas: {syncRunBanner.failed_codes}</p>
-            <p>Iniciada em: {formatDateTime(syncRunBanner.started_at)}</p>
+            <p>Iniciada em: {formatDateTimeBr(syncRunBanner.started_at)}</p>
           </div>
         ) : (
-          <p className={syncRunBanner?.status === "failed" ? "text-amber-700" : "text-emerald-700"}>
-            {syncRunBanner?.status === "success"
-              ? "Leituras concluídas com sucesso."
-              : syncRunBanner?.status === "failed"
-                ? "A consulta não foi concluída."
-                : "Base consolidada: último período consultado."}
-            {syncRunBanner?.period_start_date && syncRunBanner?.period_end_date
-              ? ` | Periodo ${syncRunBanner.period_start_date} a ${syncRunBanner.period_end_date}`
-              : ""}
-            {formatLastSync(syncRunBanner?.finished_at) ? ` | Ultima sincronização em ${formatLastSync(syncRunBanner?.finished_at)}` : ""}
-          </p>
+          <div className="space-y-1">
+            <p className={`font-semibold ${syncRunBanner?.status === "failed" ? "text-amber-700" : syncRunBanner?.status === "success" ? "text-emerald-700" : "text-ink/70"}`}>
+              {syncRunBanner?.status === "success"
+                ? "Sincronização concluída."
+                : syncRunBanner?.status === "failed"
+                  ? "Não foi possível concluir a sincronização."
+                  : "Nenhuma sincronização realizada."}
+            </p>
+            <div className="flex flex-col gap-1 sm:flex-row sm:flex-wrap sm:gap-x-4">
+              {syncRunBanner?.period_start_date && syncRunBanner?.period_end_date ? (
+                <p>Período: {formatDateBr(syncRunBanner.period_start_date.slice(0, 10))} a {formatDateBr(syncRunBanner.period_end_date.slice(0, 10))}.</p>
+              ) : null}
+              {syncRunBanner?.finished_at ? (
+                <p>Última sincronização: {formatDateTimeBr(syncRunBanner.finished_at)}.</p>
+              ) : null}
+            </div>
+          </div>
         )}
         {syncError && <p className="mt-1 text-red-600">{syncError}</p>}
       </div>
@@ -1473,8 +1450,8 @@ export default function KPI() {
         </div>
 
         <div className="rotas-kpi-v2-chart-note mt-3 rounded-xl border border-sea/20 bg-white px-3 py-2 text-[11px] text-ink dark:border-slate-700 dark:bg-slate-900/70 dark:text-slate-200">
-          <span className="font-semibold text-ink dark:text-slate-100">Periodo selecionado para consulta:</span>{" "}
-          {periodStartDate} a {periodEndDate}. Os indicadores exibidos correspondem ao periodo da ultima consulta concluida.
+          <span className="font-semibold text-ink dark:text-slate-100">Período selecionado para sincronizar:</span>{" "}
+          {formatDateBr(periodStartDate)} a {formatDateBr(periodEndDate)}. Os indicadores exibidos correspondem ao período da última sincronização concluída.
         </div>
         <div className="rotas-kpi-v2-table-panel mt-3 rounded-xl border border-sea/20 bg-white p-3">
           <div className="flex flex-wrap items-end justify-between gap-3">
