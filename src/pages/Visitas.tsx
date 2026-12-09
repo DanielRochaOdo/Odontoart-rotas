@@ -525,12 +525,8 @@ export default function Visitas() {
   );
   const [monthSummaryCounts, setMonthSummaryCounts] = useState<Map<string, number>>(new Map());
   const [supervisorSummaryDates, setSupervisorSummaryDates] = useState<Set<string>>(new Set());
-  const [dayDetailsByDate, setDayDetailsByDate] = useState<Record<string, VisitRow[]>>({});
-  const [dayDetailsLoadingDateKey, setDayDetailsLoadingDateKey] = useState<string | null>(null);
-  const [dayDetailsErrorByDate, setDayDetailsErrorByDate] = useState<Record<string, string | null>>({});
   const restoredViewRef = useRef(false);
   const vendorInitialViewRef = useRef(false);
-  const lastDayLoadKeyRef = useRef<string | null>(null);
   const initialActionsLoadRef = useRef<Promise<void> | null>(null);
   const suppressBootstrapActionNotificationsRef = useRef(false);
   const selectedDateKeyRef = useRef("");
@@ -617,48 +613,12 @@ export default function Visitas() {
     !isVendor ||
     (routeGateStatus === "ready" && routeGateResolvedKey === routeGateKey && Boolean(maxVisibleDate));
 
-  const invalidateDayDetailsCache = useCallback((dayKey?: string) => {
-    if (!dayKey) {
-      setDayDetailsByDate({});
-      setDayDetailsErrorByDate({});
-      setDayDetailsLoadingDateKey(null);
-      return;
-    }
-    setDayDetailsByDate((prev) => {
-      if (!prev[dayKey]) return prev;
-      const next = { ...prev };
-      delete next[dayKey];
-      return next;
-    });
-    setDayDetailsErrorByDate((prev) => {
-      if (!(dayKey in prev)) return prev;
-      const next = { ...prev };
-      delete next[dayKey];
-      return next;
-    });
-    setDayDetailsLoadingDateKey((current) => (current === dayKey ? null : current));
-  }, []);
-
   const patchVisitLocally = useCallback((visitId: string, patch: Partial<VisitRow>) => {
     setVisits((prev) => prev.map((row) => (row.id === visitId ? { ...row, ...patch } : row)));
-    setDayDetailsByDate((prev) => {
-      const next: Record<string, VisitRow[]> = {};
-      Object.entries(prev).forEach(([key, rows]) => {
-        next[key] = rows.map((row) => (row.id === visitId ? { ...row, ...patch } : row));
-      });
-      return next;
-    });
   }, []);
 
   const removeVisitLocally = useCallback((visitId: string) => {
     setVisits((prev) => prev.filter((row) => row.id !== visitId));
-    setDayDetailsByDate((prev) => {
-      const next: Record<string, VisitRow[]> = {};
-      Object.entries(prev).forEach(([key, rows]) => {
-        next[key] = rows.filter((row) => row.id !== visitId);
-      });
-      return next;
-    });
   }, []);
 
   useEffect(() => {
@@ -1039,9 +999,6 @@ export default function Visitas() {
     let active = true;
     const startedAt = performance.now();
 
-    if (lastDayLoadKeyRef.current === dayLoadKey) return;
-    lastDayLoadKeyRef.current = dayLoadKey;
-
     const load = async () => {
       if (!active) return;
       if (
@@ -1088,7 +1045,7 @@ export default function Visitas() {
     return () => {
       active = false;
     };
-  }, [dayLoadKey, isVendor, maxVisibleDate, routeGateKey, routeGateResolvedKey, routeGateStatus]);
+  }, [currentMonth, dayLoadKey, isVendor, maxVisibleDate, routeGateKey, routeGateResolvedKey, routeGateStatus, selectedDate]);
 
   useEffect(() => {
     if (!isVendor) {
@@ -1438,25 +1395,7 @@ export default function Visitas() {
       const visitKey = extractVisitDateKey(visit.visit_date);
       return visitKey >= selectedDayStart && visitKey < selectedDayEndExclusive;
     });
-    const fallbackVisitsForDate = (dayDetailsByDate[selectedDayStart] ?? []).filter((visit) => {
-      const visitKey = extractVisitDateKey(visit.visit_date);
-      return visitKey >= selectedDayStart && visitKey < selectedDayEndExclusive;
-    });
-    const resolvedVisits = visitsForDate.length > 0 ? visitsForDate : fallbackVisitsForDate;
-    const daySummaryTotal = monthSummaryCounts.get(selectedDayStart) ?? 0;
-    const isLoadingDayDetails = dayDetailsLoadingDateKey === selectedDayStart;
-    const dayDetailsError = dayDetailsErrorByDate[selectedDayStart] ?? null;
-    const emptyStateReason =
-      daySummaryTotal === 0
-        ? "month_summary_zero"
-        : isLoadingDayDetails
-          ? "loading_day_details"
-          : dayDetailsError
-            ? "day_details_error"
-            : resolvedVisits.length > 0
-              ? "day_details_loaded_with_data"
-              : "day_details_loaded_empty";
-    return [...resolvedVisits].sort((a, b) => {
+    return [...visitsForDate].sort((a, b) => {
       const aSupervisor = isSupervisorVisitType(a.visit_type);
       const bSupervisor = isSupervisorVisitType(b.visit_type);
       if (aSupervisor !== bSupervisor) return aSupervisor ? -1 : 1;
@@ -1464,7 +1403,7 @@ export default function Visitas() {
       const bName = b.assigned_to_name ?? b.agenda?.empresa ?? "";
       return aName.localeCompare(bName, "pt-BR");
     });
-  }, [dayDetailsByDate, dayDetailsErrorByDate, dayDetailsLoadingDateKey, filteredVisits, isVendor, monthSummaryCounts, selectedDate, vendorGateResolved]);
+  }, [filteredVisits, isVendor, selectedDate, vendorGateResolved]);
 
   const selectedVisitsDayScoped = useMemo(() => {
     if (!canManage || !canFilterBySupervisor) return selectedVisits;
@@ -1526,98 +1465,6 @@ export default function Visitas() {
     selectedVisits,
     vendorsLoaded,
     vendors,
-  ]);
-
-  useEffect(() => {
-    if (isVendor && !vendorGateResolved) {
-      setDayDetailsLoadingDateKey(null);
-      return;
-    }
-    if (!selectedDate) return;
-
-    const selectedDayStart = toYmd(
-      selectedDate.getFullYear(),
-      selectedDate.getMonth(),
-      selectedDate.getDate(),
-    );
-    const daySummaryTotal = monthSummaryCounts.get(selectedDayStart) ?? 0;
-    const localDayVisits = filteredVisits.filter((visit) => extractVisitDateKey(visit.visit_date) === selectedDayStart);
-
-    if (daySummaryTotal <= 0 || localDayVisits.length > 0 || dayDetailsByDate[selectedDayStart]) {
-      return;
-    }
-
-    let active = true;
-    const loadDayDetails = async () => {
-      const nextDay = addDays(new Date(`${selectedDayStart}T12:00:00`), 1);
-      const selectedDayEndExclusive = toYmd(
-        nextDay.getFullYear(),
-        nextDay.getMonth(),
-        nextDay.getDate(),
-      );
-
-      setDayDetailsLoadingDateKey(selectedDayStart);
-      setDayDetailsErrorByDate((prev) => ({ ...prev, [selectedDayStart]: null }));
-
-      const startedAt = performance.now();
-      const assignedToUserId = canManage && selectedVendorId !== "all" ? selectedVendorId : undefined;
-      const normalized = await fetchNativeVisitsForDay(
-        selectedDayStart,
-        selectedDayEndExclusive,
-        assignedToUserId,
-      );
-      if (!active) return;
-      let scopedDayDetails = normalized;
-      if (canManage && canFilterBySupervisor && selectedSupervisorId !== "all") {
-        if (vendorsLoaded) {
-          const vendorIdSet = new Set(selectableVendors.map((vendor) => vendor.user_id).filter(Boolean));
-          const vendorNameSet = new Set(
-            selectableVendors
-              .map((vendor) => vendor.display_name)
-              .filter((value): value is string => Boolean(value))
-              .map((value) => normalize(value)),
-          );
-
-          scopedDayDetails = scopedDayDetails.filter((visit) => {
-            if (isSupervisorVisitForSelectedSupervisor(visit)) return true;
-            if (visit.assigned_to_user_id && vendorIdSet.has(visit.assigned_to_user_id)) return true;
-            if (visit.assigned_to_name && vendorNameSet.has(normalize(visit.assigned_to_name))) return true;
-            return false;
-          });
-        }
-      }
-      setDayDetailsByDate((prev) => ({ ...prev, [selectedDayStart]: scopedDayDetails }));
-      setDayDetailsLoadingDateKey((current) => (current === selectedDayStart ? null : current));
-    };
-
-    void loadDayDetails().catch((error) => {
-      if (!active) return;
-      setDayDetailsErrorByDate((prev) => ({
-        ...prev,
-        [selectedDayStart]: error instanceof Error ? error.message : "Erro ao carregar detalhes do dia.",
-      }));
-      setDayDetailsLoadingDateKey((current) => (current === selectedDayStart ? null : current));
-    });
-
-    return () => {
-      active = false;
-    };
-  }, [
-    canFilterBySupervisor,
-    canManage,
-    dayDetailsByDate,
-    vendorGateResolved,
-    filteredVisits,
-    isSupervisorVisitForSelectedSupervisor,
-    isVendor,
-    monthSummaryCounts,
-    selectableVendors,
-    selectedDate,
-    selectedSupervisorId,
-    selectedVendorId,
-    session?.user.id,
-    supervisores,
-    vendorsLoaded,
   ]);
 
   useEffect(() => {
@@ -1746,9 +1593,6 @@ export default function Visitas() {
       normalizeSearchText(assignee.display_name ?? assignee.user_id).includes(query),
     );
   }, [addVendorsModal?.allowSupervisorAssignees, addVendorsQuery, supervisorRouteAssignees, vendors]);
-  useEffect(() => {
-    invalidateDayDetailsCache();
-  }, [invalidateDayDetailsCache, selectedSupervisorId, selectedVendorId, currentMonth]);
   const groupedBySeller = useMemo(() => {
     const groups: Record<string, VisitRow[]> = {};
     selectedVisitsDayScoped.forEach((visit) => {
@@ -1790,9 +1634,9 @@ export default function Visitas() {
     items.filter((item) => !isSupervisorVisitType(item.visit_type)),
   );
   const routeDownloadDisabled = downloadingRoutes || loading || !vendorsLoaded || !selectedDate ||
-    Boolean(error || dayDetailsErrorByDate[selectedDateKey] || hasUpdatesAvailable ||
+    Boolean(error || hasUpdatesAvailable ||
       routeOrderEditVendor || routeOrderSavingVendor || savingId || removingId || addVendorsSaving) ||
-    dayDetailsLoadingDateKey === selectedDateKey || downloadableVisits.length === 0;
+    downloadableVisits.length === 0;
 
   const handleDownloadRoutes = async (visitsToDownload: VisitRow[]) => {
     if (!canManage || routeDownloadDisabled || !selectedDate || visitsToDownload.length === 0) return;
@@ -2072,17 +1916,6 @@ export default function Visitas() {
           return nextOrder ? { ...item, route_stop_order: nextOrder } : item;
         }),
       );
-      setDayDetailsByDate((prev) => {
-        const next: Record<string, VisitRow[]> = {};
-        Object.entries(prev).forEach(([key, rows]) => {
-          next[key] = rows.map((item) => {
-            const nextOrder = orderByVisitId.get(item.id);
-            return nextOrder ? { ...item, route_stop_order: nextOrder } : item;
-          });
-        });
-        return next;
-      });
-
       setRouteOrderEditVendor(null);
       setRouteOrderDraftByVendor((prev) => ({
         ...prev,
@@ -2105,7 +1938,6 @@ export default function Visitas() {
       vendorId: visit.assigned_to_user_id ?? "",
       date: toDateInput(visit.visit_date),
     };
-    const previousDateKey = toDateInput(visit.visit_date);
     if (!state.date) {
       setError("Selecione a data da visita.");
       return;
@@ -2144,8 +1976,6 @@ export default function Visitas() {
         route_id: response.data.visit.route_id,
       });
       setEditingVisits((prev) => ({ ...prev, [visitId]: false }));
-      invalidateDayDetailsCache(previousDateKey);
-      invalidateDayDetailsCache(state.date);
       requestRefresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Erro ao atualizar visita.");
@@ -2315,7 +2145,6 @@ export default function Visitas() {
       );
       setAddVendorsModal(null);
       setAddVendorsQuery("");
-      invalidateDayDetailsCache(addVendorsModal.date);
       requestRefresh();
     } catch (err) {
       setAddVendorsError(err instanceof Error ? err.message : "Erro ao adicionar responsaveis.");
@@ -2324,7 +2153,7 @@ export default function Visitas() {
     }
   };
 
-  const handleRemoveVisit = async (visitId: string, visitInput?: VisitRow) => {
+  const handleRemoveVisit = async (visitId: string) => {
     const confirmRemove = window.confirm("Remover esta visita e voltar para a agenda?");
     if (!confirmRemove) return;
     setRemovingId(visitId);
@@ -2333,7 +2162,6 @@ export default function Visitas() {
       await deleteNativeApi(`/api/visits/${encodeURIComponent(visitId)}`);
 
       removeVisitLocally(visitId);
-      if (visitInput?.visit_date) invalidateDayDetailsCache(toDateInput(visitInput.visit_date));
       requestRefresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Erro ao remover visita.");
@@ -3072,10 +2900,10 @@ export default function Visitas() {
             {routeDownloadError && <p role="alert" className="mt-3 text-sm text-red-500">{routeDownloadError}</p>}
 
             {groupedBySeller.length === 0 ? (
-              dayDetailsLoadingDateKey === selectedDateKey && (monthSummaryCounts.get(selectedDateKey) ?? 0) > 0 ? (
-                <p className="mt-4 text-sm text-ink/60">Carregando visitas do dia...</p>
-              ) : (dayDetailsErrorByDate[selectedDateKey] && (monthSummaryCounts.get(selectedDateKey) ?? 0) > 0) ? (
-                <p className="mt-4 text-sm text-red-500">Erro ao carregar visitas do dia.</p>
+              loading ? (
+                <p className="mt-4 text-sm text-ink/60" role="status">Carregando visitas do dia...</p>
+              ) : error ? (
+                <p className="mt-4 text-sm text-red-500" role="alert">{error}</p>
               ) : (
                 <p className="mt-4 text-sm text-ink/60">Nenhuma visita para esta data.</p>
               )
@@ -3642,7 +3470,7 @@ export default function Visitas() {
                                                     </button>
                                                     <button
                                                       type="button"
-                                                      onClick={() => handleRemoveVisit(item.id, item)}
+                                                      onClick={() => handleRemoveVisit(item.id)}
                                                       disabled={removingId === item.id || addingVendorId === item.id}
                                                       className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-red-200 bg-red-50 text-red-600 hover:border-red-300 disabled:opacity-60"
                                                       aria-label="Remover visita"
