@@ -42,7 +42,34 @@ export type KpiMonthlyMovementRecord = {
   entradas: number;
   saidas: number;
   saldo: number;
+  categoria: string;
+  period_start_date: string | null;
+  period_end_date: string | null;
+  consultado_em: string;
 };
+
+export type KpiMonthSummary = {
+  competencia: string;
+  codigos: number;
+  entradas: number | null;
+  saidas: number | null;
+  so_perda: number | null;
+  queda: number | null;
+  crescimento: number | null;
+  so_ganho: number | null;
+  neutro: number | null;
+  parcial: boolean;
+  total_vidas: number | null;
+  vidas_lidas_em: string | null;
+};
+
+export type KpiMonthlyDashboard = {
+  rows: KpiMonthlyMovementRecord[];
+  months: KpiMonthSummary[];
+};
+
+export const fetchKpiMonthlyDashboard = async (competence: string) =>
+  (await getNativeApi<{ data: KpiMonthlyDashboard }>(`/api/kpi/monthly-dashboard?${new URLSearchParams({ competence })}`)).data;
 
 const PAGE_SIZE = 1_000;
 

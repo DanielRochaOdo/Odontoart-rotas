@@ -1,40 +1,18 @@
 import { hasSupervisorAccess } from "../types/roles";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import "./kpi-glass-v2.css";
 import { createPortal } from "react-dom";
 import { useAuth } from "../context/AuthContext";
 import { formatDateBr, formatDateTimeBr } from "../lib/dateFormat";
+import KpiMonthlyCharts from "../components/KpiMonthlyCharts";
 import {
-  fetchKpiMonthlyMovements,
-  fetchKpiMovementRowsByRunId,
+  fetchKpiMonthlyDashboard,
+  type KpiMonthlyDashboard,
   fetchLatestKpiSyncRun,
   startKpiSync,
   stopKpiSync as stopNativeKpiSync,
   type KpiSyncRun,
 } from "../lib/kpiApi";
-
-type KpiMovementRow = {
-  id: string;
-  sync_run_id: string | null;
-  codigo: string;
-  empresa: string | null;
-  categoria: string;
-  status: string;
-  delta: number;
-  entradas: number;
-  saidas: number;
-  consultado_em: string;
-  created_at: string;
-};
-
-type KpiMonthlyHistoryRow = {
-  codigo: string;
-  empresa: string | null;
-  competencia: string;
-  entradas: number;
-  saidas: number;
-  saldo: number;
-};
 
 type KpiStatus = "so_perda" | "queda" | "crescimento" | "so_ganho" | "neutro";
 const KPI_STATUS_LABELS: Record<KpiStatus, string> = {
@@ -94,33 +72,6 @@ const normalizeCode = (value: unknown) =>
     .replace(/\.0+$/, "")
     .trim();
 
-const aggregateMovementRowsByCodigo = (rows: KpiMovementRow[]) => {
-  const byCode = new Map<string, KpiMovementRow>();
-  rows.forEach((row) => {
-    const codigo = normalizeCode(row.codigo);
-    if (!codigo) return;
-    const existing = byCode.get(codigo);
-    if (!existing) {
-      byCode.set(codigo, { ...row, codigo });
-      return;
-    }
-    const entradas = Number(existing.entradas ?? 0) + Number(row.entradas ?? 0);
-    const saidas = Number(existing.saidas ?? 0) + Number(row.saidas ?? 0);
-    const status = resolveKpiStatus(entradas, saidas);
-    const category = status === "so_perda" ? "So perda" : status === "so_ganho" ? "So ganho" : status === "crescimento" ? "Crescimento" : status === "queda" ? "Queda" : "Neutro";
-    byCode.set(codigo, {
-      ...existing,
-      consultado_em: existing.consultado_em > row.consultado_em ? existing.consultado_em : row.consultado_em,
-      entradas,
-      saidas,
-      delta: entradas - saidas,
-      status,
-      categoria: category,
-    });
-  });
-  return Array.from(byCode.values()).sort((a, b) => a.codigo.localeCompare(b.codigo));
-};
-
 const resolveKpiStatus = (vendas: number, cancelamentos: number): KpiStatus => {
   if (vendas === 0 && cancelamentos === 0) return "neutro";
   if (vendas === 0 && cancelamentos > 0) return "so_perda";
@@ -139,17 +90,6 @@ const getKpiStageLabel = (stage: string) => {
     default:
       return "Em andamento";
   }
-};
-
-const getRecentCompetences = (count = 12) => {
-  const now = new Date();
-  return Array.from({ length: count }, (_, index) => {
-    const date = new Date(now.getFullYear(), now.getMonth() - index, 1);
-    const value = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-01`;
-    const rawLabel = new Intl.DateTimeFormat("pt-BR", { month: "long", year: "numeric" }).format(date);
-    const label = rawLabel.charAt(0).toLocaleUpperCase("pt-BR") + rawLabel.slice(1);
-    return { value, label };
-  });
 };
 
 const formatChartNumber = (value: number) =>
@@ -238,136 +178,6 @@ const DonutChartCard = ({
   );
 };
 
-const DoubleBarChartCard = ({
-  title,
-  subtitle,
-  labels,
-  firstSeries,
-  secondSeries,
-  signedValues = false,
-  emptyLabel,
-}: {
-  title: string;
-  subtitle: string;
-  labels: string[];
-  firstSeries: { label: string; color: string; values: number[] };
-  secondSeries: { label: string; color: string; values: number[] };
-  signedValues?: boolean;
-  emptyLabel: string;
-}) => {
-  const valuesA = firstSeries.values;
-  const valuesB = secondSeries.values;
-  const flattenedValues = [...valuesA, ...valuesB];
-  const hasData = labels.length > 0 && flattenedValues.some((value) => value !== 0);
-  const maxAbs = Math.max(1, ...flattenedValues.map((value) => Math.abs(value)));
-  const totalForShare = labels.reduce((acc, _, index) => {
-    const first = Math.max(0, valuesA[index] ?? 0);
-    const second = Math.max(0, valuesB[index] ?? 0);
-    return acc + first + second;
-  }, 0);
-
-  const resolveSignedBarStyle = (rawValue: number, baseColor: string) => {
-    const height = Math.max(6, Math.round((Math.abs(rawValue) / maxAbs) * 78));
-    if (rawValue >= 0) {
-      return {
-        className: "absolute bottom-1/2 left-0 w-4 rounded-t-lg",
-        style: { height: `${height}px`, backgroundColor: baseColor },
-      };
-    }
-    return {
-      className: "absolute top-1/2 left-0 w-4 rounded-b-lg",
-      style: { height: `${height}px`, backgroundColor: "#ef4444" },
-    };
-  };
-
-  return (
-    <div className="rotas-kpi-v2-chart rounded-xl border border-sea/15 bg-white/90 p-4">
-      <h4 className="text-sm font-semibold text-ink">{title}</h4>
-      <p className="mt-1 text-[11px] text-ink/60">{subtitle}</p>
-
-      {!hasData ? (
-        <p className="mt-4 text-xs text-ink/60">{emptyLabel}</p>
-      ) : (
-        <div className="mt-5 space-y-4">
-          <div className="flex flex-wrap items-center gap-3 text-[11px] text-ink/60">
-            <span className="inline-flex items-center gap-2">
-              <span className="h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: firstSeries.color }} />
-              {firstSeries.label}
-            </span>
-            <span className="inline-flex items-center gap-2">
-              <span className="h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: secondSeries.color }} />
-              {secondSeries.label}
-            </span>
-            {signedValues && (
-              <span className="inline-flex items-center gap-2">
-                <span className="h-2.5 w-2.5 rounded-sm bg-red-500" />
-                Queda (valor negativo)
-              </span>
-            )}
-          </div>
-
-          <div className="flex items-end gap-4 overflow-x-auto pb-2">
-            {labels.map((label, index) => {
-              const firstRaw = valuesA[index] ?? 0;
-              const secondRaw = valuesB[index] ?? 0;
-              const firstHeight = Math.max(6, Math.round((Math.abs(firstRaw) / maxAbs) * 160));
-              const secondHeight = Math.max(6, Math.round((Math.abs(secondRaw) / maxAbs) * 160));
-              const total = Math.max(0, firstRaw) + Math.max(0, secondRaw);
-              const percent = totalForShare ? ((total / totalForShare) * 100).toFixed(1) : "0.0";
-              const firstSigned = `${firstRaw >= 0 ? "+" : ""}${formatChartNumber(firstRaw)}`;
-              const secondSigned = `${secondRaw >= 0 ? "+" : ""}${formatChartNumber(secondRaw)}`;
-              const firstSignedBar = resolveSignedBarStyle(firstRaw, firstSeries.color);
-              const secondSignedBar = resolveSignedBarStyle(secondRaw, secondSeries.color);
-
-              return (
-                <div
-                  key={`bar-group-${label}`}
-                  className="flex min-w-[72px] flex-col items-center gap-2"
-                  title={`${label} • ${firstSeries.label}: ${firstSigned} • ${secondSeries.label}: ${secondSigned}`}
-                >
-                  <span className="text-[11px] font-semibold text-ink">
-                    {signedValues
-                      ? `${firstSigned} | ${secondSigned}`
-                      : formatChartNumber(total)}
-                  </span>
-
-                  {signedValues ? (
-                    <div className="relative flex h-40 items-center gap-1">
-                      <div className="absolute inset-x-0 top-1/2 border-t border-sea/25" />
-                      <div className="relative h-40 w-4">
-                        <div className={firstSignedBar.className} style={firstSignedBar.style} />
-                      </div>
-                      <div className="relative h-40 w-4">
-                        <div className={secondSignedBar.className} style={secondSignedBar.style} />
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="flex h-40 items-end gap-1">
-                      <div
-                        className="w-4 rounded-t-lg"
-                        style={{ height: firstHeight, backgroundColor: firstSeries.color }}
-                      />
-                      <div
-                        className="w-4 rounded-t-lg"
-                        style={{ height: secondHeight, backgroundColor: secondSeries.color }}
-                      />
-                    </div>
-                  )}
-
-                  <span className="w-20 truncate text-center text-[11px] text-ink/70">{label}</span>
-                  <span className="text-[10px] text-ink/50">
-                    {signedValues ? "variacao" : `${percent}%`}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
-    </div>
-  );
-};
-
 const TopCodesChartCard = ({
   title,
   subtitle,
@@ -430,37 +240,34 @@ export default function KPI() {
   const { role } = useAuth();
   const canAccess = hasSupervisorAccess(role) || role === "ASSISTENTE";
 
-  const [pdfError, setPdfError] = useState<string | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
   const [kpiCardDetailModal, setKpiCardDetailModal] = useState<KpiCardDetailModalState | null>(null);
   const [kpiCardDetailModalView, setKpiCardDetailModalView] = useState<KpiCardDetailModalViewState>({
     page: 1,
     search: "",
   });
   const [exportingPdf, setExportingPdf] = useState(false);
+  const [exportingExcel, setExportingExcel] = useState(false);
   const defaultPeriod = getDefaultKpiDateRange();
   const [periodStartDate, setPeriodStartDate] = useState(defaultPeriod.start);
   const [periodEndDate, setPeriodEndDate] = useState(defaultPeriod.end);
   const [periodError, setPeriodError] = useState<string | null>(null);
   const [syncingKpi, setSyncingKpi] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
-  const [syncMessage, setSyncMessage] = useState<string | null>(null);
   const [syncRunBanner, setSyncRunBanner] = useState<SyncRunBanner>(null);
-  const [currentMovementRows, setCurrentMovementRows] = useState<KpiMovementRow[]>([]);
-  const [monthlyHistoryRows, setMonthlyHistoryRows] = useState<KpiMonthlyHistoryRow[]>([]);
-  const [monthlyHistoryLoading, setMonthlyHistoryLoading] = useState(false);
-  const [monthlyHistoryError, setMonthlyHistoryError] = useState<string | null>(null);
-  const [activeKpiTab, setActiveKpiTab] = useState<"periodo" | "historico">("periodo");
-  const [historyCompetence, setHistoryCompetence] = useState("");
-  const [historySearch, setHistorySearch] = useState("");
-  const [historyPage, setHistoryPage] = useState(1);
+  const [selectedMonth, setSelectedMonth] = useState(defaultPeriod.start.slice(0, 7));
+  const [dashboard, setDashboard] = useState<(KpiMonthlyDashboard & { month: string }) | null>(null);
+  const [dashboardLoading, setDashboardLoading] = useState(true);
+  const [dashboardError, setDashboardError] = useState<string | null>(null);
+  const monthData = dashboard?.month === selectedMonth ? dashboard : null;
+  const selectedSummary = monthData?.months.find(row => row.competencia === `${selectedMonth}-01`);
+  const selectedMonthLabel = selectedMonth
+    ? new Intl.DateTimeFormat("pt-BR", { month: "long", year: "numeric" }).format(new Date(`${selectedMonth}-01T12:00:00`))
+    : "";
   const [codesSearch, setCodesSearch] = useState("");
   const [codesSortKey, setCodesSortKey] = useState<"codigo" | "empresa" | "entradas" | "saidas" | "saldo" | "categoria">("codigo");
   const [codesSortDirection, setCodesSortDirection] = useState<"asc" | "desc">("asc");
   const [codesPage, setCodesPage] = useState(1);
-  const movementLoadSequenceRef = useRef(0);
-  const movementLoadKeyRef = useRef("");
-  const historyCompetenceOptions = useMemo(() => getRecentCompetences(), []);
-
   const syncProgressPercent =
     syncRunBanner && syncRunBanner.total_codes > 0
       ? Math.min(100, Math.round((syncRunBanner.processed_codes / syncRunBanner.total_codes) * 100))
@@ -476,27 +283,11 @@ export default function KPI() {
     if (ageMs < 15 * 60 * 1000) return "Sincronização sem progresso recente.";
     return "Sincronização sem atualização há muito tempo.";
   }, [syncRunBanner]);
-  const movementRowsByCode = useMemo(
-    () => aggregateMovementRowsByCodigo(currentMovementRows),
-    [currentMovementRows],
-  );
-  const filteredHistoryRows = useMemo(() => {
-    const query = historySearch.trim().toLowerCase();
-    if (!query) return monthlyHistoryRows;
-    return monthlyHistoryRows.filter((row) =>
-      `${row.codigo} ${row.empresa ?? ""} ${row.competencia}`.toLowerCase().includes(query),
-    );
-  }, [historySearch, monthlyHistoryRows]);
-  const historyPageSize = 50;
-  const historyTotalPages = Math.max(1, Math.ceil(filteredHistoryRows.length / historyPageSize));
-  const safeHistoryPage = Math.min(historyPage, historyTotalPages);
-  const pagedHistoryRows = filteredHistoryRows.slice((safeHistoryPage - 1) * historyPageSize, safeHistoryPage * historyPageSize);
-
   const kpiPeriodAnalysis = useMemo(() => {
-    return movementRowsByCode
+    return (monthData?.rows ?? [])
       .map((row) => {
-        const entradas = Math.max(0, Number(row.entradas ?? 0));
-        const saidas = Math.max(0, Number(row.saidas ?? 0));
+        const entradas = row.entradas;
+        const saidas = row.saidas;
         return {
           codigo: normalizeCode(row.codigo),
           empresa: row.empresa,
@@ -508,7 +299,7 @@ export default function KPI() {
       })
       .filter((row) => row.codigo)
       .sort((a, b) => a.codigo.localeCompare(b.codigo));
-  }, [movementRowsByCode]);
+  }, [monthData]);
 
   const categoryBreakdown = useMemo(() => {
     const labels: Record<KpiStatus, string> = {
@@ -555,27 +346,6 @@ export default function KPI() {
     [kpiPeriodAnalysis],
   );
 
-  const topMovementRows = useMemo(
-    () => [...kpiPeriodAnalysis].sort((a, b) => (b.vendas + b.cancelamentos) - (a.vendas + a.cancelamentos)).slice(0, 10),
-    [kpiPeriodAnalysis],
-  );
-
-  const companySeries = useMemo(() => {
-    const grouped = new Map<string, number>();
-    kpiPeriodAnalysis.forEach((row) => {
-      const empresa = row.empresa ?? "Sem empresa";
-      grouped.set(empresa, (grouped.get(empresa) ?? 0) + row.vendas + row.cancelamentos);
-    });
-    const rows = Array.from(grouped.entries())
-      .map(([empresa, total]) => ({ empresa, total }))
-      .sort((a, b) => b.total - a.total)
-      .slice(0, 10);
-    return {
-      labels: rows.map((row) => row.empresa),
-      values: rows.map((row) => row.total),
-    };
-  }, [kpiPeriodAnalysis]);
-
   const filteredRows = useMemo(() => {
     const query = codesSearch.trim().toLowerCase();
     return kpiPeriodAnalysis.filter((row) => {
@@ -597,7 +367,7 @@ export default function KPI() {
 
   useEffect(() => {
     setCodesPage(1);
-  }, [codesSearch, codesSortKey, codesSortDirection]);
+  }, [codesSearch, codesSortKey, codesSortDirection, selectedMonth]);
 
   const filteredCodeRows = useMemo(() => {
     const rows = filteredRows;
@@ -754,7 +524,7 @@ export default function KPI() {
     const rows = search
       ? kpiCardDetailModal.rows.filter((row) => row.codigo.toLowerCase().includes(search))
       : kpiCardDetailModal.rows;
-    return rows.sort((a, b) => a.codigo.localeCompare(b.codigo));
+    return [...rows].sort((a, b) => a.codigo.localeCompare(b.codigo));
   }, [kpiCardDetailModal, kpiCardDetailModalView.search]);
 
   const kpiCardDetailTotalPages = Math.max(1, Math.ceil(filteredKpiCardDetailRows.length / 20));
@@ -765,27 +535,38 @@ export default function KPI() {
   }, [filteredKpiCardDetailRows, kpiCardDetailPage]);
 
   const exportKpiExcel = async () => {
-    const [{ default: XLSX }] = await Promise.all([import("xlsx")]);
-    const workbook = XLSX.utils.book_new();
-    const rows = filteredCodeRows.map((row) => ({
-      codigo: row.codigo,
-      empresa: row.empresa ?? "",
-      status: KPI_STATUS_LABELS[row.status],
-      entradas: row.vendas,
-      saidas: row.cancelamentos,
-      saldo: row.saldo,
-    }));
-    const sheet = XLSX.utils.json_to_sheet(rows);
-    XLSX.utils.book_append_sheet(workbook, sheet, "kpi");
-    XLSX.writeFile(workbook, `kpi_resultado_${new Date().toISOString().slice(0, 10)}.xlsx`);
+    setExportError(null);
+    setExportingExcel(true);
+    try {
+      const XLSX = await import("xlsx");
+      const workbook = XLSX.utils.book_new();
+      const rows = filteredCodeRows.map((row) => ({
+        competencia: selectedMonth,
+        codigo: row.codigo,
+        empresa: row.empresa ?? "",
+        status: KPI_STATUS_LABELS[row.status],
+        entradas: row.vendas,
+        saidas: row.cancelamentos,
+        saldo: row.saldo,
+      }));
+      const sheet = XLSX.utils.json_to_sheet(rows);
+      XLSX.utils.book_append_sheet(workbook, sheet, "kpi");
+      XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(monthData?.months ?? []), "historico_mensal");
+      XLSX.writeFile(workbook, `kpi_${selectedMonth}.xlsx`);
+    } catch (error) {
+      console.error("KPI_EXCEL_EXPORT_ERROR", { month: selectedMonth, error });
+      setExportError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setExportingExcel(false);
+    }
   };
 
   const exportKpiPdf = async () => {
-    setPdfError(null);
+    setExportError(null);
     setExportingPdf(true);
     const root = document.getElementById("kpi-export-root");
     if (!root) {
-      setPdfError("Nao foi possivel preparar o PDF do modulo KPI.");
+      setExportError("Nao foi possivel preparar o PDF do modulo KPI.");
       setExportingPdf(false);
       return;
     }
@@ -891,7 +672,7 @@ export default function KPI() {
       ).padStart(2, "0")}`;
       pdf.save(`kpi-${dateKey}.pdf`);
     } catch (error) {
-      setPdfError(error instanceof Error ? error.message : "Falha ao gerar o PDF.");
+      setExportError(error instanceof Error ? error.message : "Falha ao gerar o PDF.");
     } finally {
       if (tempContainer && tempContainer.parentNode) {
         tempContainer.parentNode.removeChild(tempContainer);
@@ -900,34 +681,14 @@ export default function KPI() {
     }
   };
 
-  const loadKpiMovementRowsForRun = async (syncRunId: string, loadSequence: number) => {
-    const rows = await fetchKpiMovementRowsByRunId(syncRunId);
-    if (loadSequence !== movementLoadSequenceRef.current) return;
-    setCurrentMovementRows(rows.map((row) => ({
-      id: row.id,
-      sync_run_id: row.sync_run_id,
-      codigo: row.codigo,
-      empresa: row.empresa,
-      categoria: row.categoria,
-      status: row.categoria.toLowerCase().replaceAll(" ", "_"),
-      delta: row.saldo,
-      entradas: row.entradas,
-      saidas: row.saidas,
-      consultado_em: row.consultado_em,
-      created_at: row.created_at,
-    })));
-  };
-
   const runKpiSync = async () => {
     if (syncingKpi) return;
     if (syncRunBanner?.status === "running") {
-      setSyncMessage("Sincronização em andamento");
       return;
     }
 
     setSyncingKpi(true);
     setSyncError(null);
-    setSyncMessage(null);
 
     const startTime = Date.parse(`${periodStartDate}T00:00:00Z`);
     const endTime = Date.parse(`${periodEndDate}T00:00:00Z`);
@@ -946,10 +707,7 @@ export default function KPI() {
 
     try {
       const run = await startKpiSync(periodStartDate, periodEndDate);
-      movementLoadKeyRef.current = "";
       setSyncRunBanner(run);
-      setCurrentMovementRows([]);
-      setSyncMessage("Sincronização completa iniciada.");
     } catch (error) {
       setSyncError(error instanceof Error ? error.message : "Falha ao iniciar sincronizacao.");
     } finally {
@@ -964,9 +722,6 @@ export default function KPI() {
     try {
       const banner = await stopNativeKpiSync(syncRunBanner.id);
       setSyncRunBanner(banner);
-      movementLoadKeyRef.current = "";
-      setCurrentMovementRows([]);
-      setSyncMessage("Sincronização interrompida.");
     } catch (error) {
       setSyncError(error instanceof Error ? error.message : "Falha ao interromper sincronizacao.");
     } finally {
@@ -984,44 +739,10 @@ export default function KPI() {
         const banner = await fetchLatestKpiSyncRun();
         if (cancelled) return;
         setSyncRunBanner(banner);
-        if (!banner) {
-          movementLoadKeyRef.current = "";
-          movementLoadSequenceRef.current += 1;
-          setCurrentMovementRows([]);
-        } else {
-          if (banner.status === "running") {
-            nextDelayMs = 5_000;
-            if (movementLoadKeyRef.current !== `running:${banner.id}`) {
-              movementLoadKeyRef.current = `running:${banner.id}`;
-              movementLoadSequenceRef.current += 1;
-              setCurrentMovementRows([]);
-              setSyncError(null);
-            }
-          } else if (banner.status === "failed") {
-            const loadKey = `failed:${banner.id}`;
-            if (movementLoadKeyRef.current !== loadKey) {
-              movementLoadKeyRef.current = loadKey;
-              movementLoadSequenceRef.current += 1;
-              setCurrentMovementRows([]);
-            }
-            setSyncError(banner.error_message ?? "A execução KPI falhou sem registrar error_message.");
-          } else {
-            const loadKey = `success:${banner.id}`;
-            if (movementLoadKeyRef.current !== loadKey) {
-              movementLoadKeyRef.current = loadKey;
-              const loadSequence = movementLoadSequenceRef.current + 1;
-              movementLoadSequenceRef.current = loadSequence;
-              try {
-                await loadKpiMovementRowsForRun(banner.id, loadSequence);
-                if (!cancelled && loadSequence === movementLoadSequenceRef.current) setSyncError(null);
-              } catch (error) {
-                if (!cancelled && loadSequence === movementLoadSequenceRef.current) {
-                  setSyncError(error instanceof Error ? error.message : "Falha ao carregar os movimentos da execução KPI.");
-                }
-              }
-            }
-          }
-        }
+        if (banner?.status === "running") nextDelayMs = 5_000;
+        if (banner?.status === "failed") {
+          setSyncError(banner.error_message ?? "A sincronização falhou sem registrar os detalhes do erro.");
+        } else setSyncError(null);
       } catch (error) {
         if (!cancelled) setSyncError(error instanceof Error ? error.message : "Falha ao consultar o estado da execução KPI.");
       }
@@ -1043,31 +764,21 @@ export default function KPI() {
   }, [canAccess]);
 
   useEffect(() => {
-    if (!canAccess || activeKpiTab !== "historico") return;
-    if (!historyCompetence) {
-      setMonthlyHistoryRows([]);
-      setMonthlyHistoryError(null);
-      setMonthlyHistoryLoading(false);
+    if (!canAccess) return;
+    let cancelled = false;
+    setDashboardLoading(true);
+    setDashboardError(null);
+    setDashboard(null);
+    if (!selectedMonth) {
+      setDashboardLoading(false);
       return;
     }
-    let cancelled = false;
-    setMonthlyHistoryRows([]);
-    setMonthlyHistoryError(null);
-    setMonthlyHistoryLoading(true);
-    void fetchKpiMonthlyMovements(historyCompetence)
-      .then((rows) => {
-        if (!cancelled) setMonthlyHistoryRows(rows);
-      })
-      .catch((error) => {
-        if (!cancelled) setMonthlyHistoryError(error instanceof Error ? error.message : "Erro ao carregar o histórico KPI.");
-      })
-      .finally(() => {
-        if (!cancelled) setMonthlyHistoryLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [canAccess, activeKpiTab, historyCompetence, syncRunBanner?.finished_at]);
+    void fetchKpiMonthlyDashboard(`${selectedMonth}-01`)
+      .then(data => { if (!cancelled) setDashboard({ ...data, month: selectedMonth }); })
+      .catch(error => { if (!cancelled) setDashboardError(error instanceof Error ? error.message : String(error)); })
+      .finally(() => { if (!cancelled) setDashboardLoading(false); });
+    return () => { cancelled = true; };
+  }, [canAccess, selectedMonth, syncRunBanner?.id, syncRunBanner?.status, syncRunBanner?.finished_at]);
   if (!canAccess) {
     return (
       <div className="glass-pane rounded-2xl p-4 text-sm text-ink/70 md:p-6">
@@ -1083,7 +794,7 @@ export default function KPI() {
           <span className="rotas-kpi-v2-eyebrow">ODONTOART · INTELIGENCIA COMERCIAL</span>
           <h2 className="rotas-kpi-v2-title font-display text-2xl text-ink">KPI</h2>
           <p className="rotas-kpi-v2-description mt-2 text-sm text-ink/60">
-            Entradas, saidas e status calculados pela movimentacao real de cada empresa no periodo selecionado.
+            Indicadores mensais de entradas, saídas e status de cada empresa.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -1116,7 +827,7 @@ export default function KPI() {
           <button
             type="button"
             onClick={exportKpiPdf}
-            disabled={exportingPdf}
+            disabled={exportingPdf || dashboardLoading || !monthData}
             data-pdf-exclude="true"
             className="rounded-lg border border-sea/30 bg-white px-3 py-2 text-xs font-semibold text-ink/70 hover:border-sea hover:text-sea disabled:opacity-60 print:hidden"
           >
@@ -1125,9 +836,10 @@ export default function KPI() {
           <button
             type="button"
             onClick={exportKpiExcel}
+            disabled={exportingExcel || dashboardLoading || !monthData}
             className="rounded-lg border border-sea/30 bg-white px-3 py-2 text-xs font-semibold text-ink/70 hover:border-sea hover:text-sea print:hidden"
           >
-            Exportar Excel
+            {exportingExcel ? "Gerando Excel..." : "Exportar Excel"}
           </button>
         </div>
       </header>
@@ -1183,107 +895,31 @@ export default function KPI() {
         {syncError && <p className="mt-1 text-red-600">{syncError}</p>}
       </div>
 
-      <div className="flex gap-2 border-b border-sea/15 pb-2" role="tablist" aria-label="Abas do KPI">
-        {([ ["periodo", "Visao do periodo"], ["historico", "Historico 12 meses"] ] as const).map(([tab, label]) => (
-          <button
-            key={tab}
-            type="button"
-            role="tab"
-            aria-selected={activeKpiTab === tab}
-            onClick={() => setActiveKpiTab(tab)}
-            className={`rounded-lg px-3 py-2 text-xs font-semibold ${activeKpiTab === tab ? "bg-sea text-white" : "border border-sea/20 bg-white text-ink/70 hover:border-sea/50"}`}
-          >
-            {label}
-          </button>
-        ))}
+      <div className="rotas-kpi-v2-status flex flex-wrap items-end gap-4 rounded-2xl border border-sea/20 p-4">
+        <label className="flex flex-col gap-1 text-xs font-semibold text-ink">
+          Mês de referência
+          <input type="month" value={selectedMonth} onChange={event => { setSelectedMonth(event.target.value); setKpiCardDetailModal(null); }} className="rounded-lg border border-sea/20 px-3 py-2" />
+        </label>
+        <p className="text-xs text-ink/60">Cards e empresas do mês selecionado. Gráficos mensais dos 12 meses até essa referência.</p>
       </div>
-
-      {activeKpiTab === "historico" ? (
-        <section className="rotas-kpi-v2-table-panel rounded-xl border border-sea/15 bg-white p-4" role="tabpanel">
-          <div className="flex flex-wrap items-end justify-between gap-3">
-            <div>
-              <h3 className="text-sm font-semibold text-ink">Historico por codigo · ultimas 12 competencias</h3>
-              <p className="mt-1 text-[11px] text-ink/60">Selecione uma competência para listar as empresas.</p>
-            </div>
-            <div className="flex w-full flex-wrap gap-2 sm:w-auto">
-              <select
-                aria-label="Filtrar histórico por competência"
-                value={historyCompetence}
-                onChange={(event) => {
-                  setHistoryCompetence(event.target.value);
-                  setHistorySearch("");
-                  setHistoryPage(1);
-                }}
-                className="w-full rounded-lg border border-sea/20 bg-white px-3 py-2 text-xs text-ink outline-none focus:border-sea sm:w-56"
-              >
-                <option value="">Selecione a competência</option>
-                {historyCompetenceOptions.map((option) => (
-                  <option key={option.value} value={option.value}>{option.label}</option>
-                ))}
-              </select>
-              <input
-                value={historySearch}
-                onChange={(event) => { setHistorySearch(event.target.value); setHistoryPage(1); }}
-                placeholder="Buscar código ou empresa"
-                disabled={!historyCompetence}
-                className="w-full max-w-sm rounded-lg border border-sea/20 bg-sand/10 px-3 py-2 text-xs text-ink outline-none focus:border-sea disabled:opacity-50"
-              />
-            </div>
-          </div>
-          {!historyCompetence ? (
-            <p className="mt-4 text-xs text-ink/60">Escolha uma competência para consultar as empresas.</p>
-          ) : monthlyHistoryLoading ? (
-            <p className="mt-4 text-xs text-ink/60">Carregando empresas...</p>
-          ) : monthlyHistoryError ? (
-            <p className="mt-4 text-xs text-red-600">{monthlyHistoryError}</p>
-          ) : monthlyHistoryRows.length === 0 ? (
-            <p className="mt-4 text-xs text-ink/60">Nenhuma empresa encontrada para esta competência.</p>
-          ) : (
-            <>
-              <div className="mt-3 overflow-x-auto">
-                <table className="w-full min-w-[620px] text-left text-xs text-ink/70">
-                  <thead><tr className="border-b border-sea/20">
-                    <th className="px-2 py-2">Codigo</th><th className="px-2 py-2">Empresa</th><th className="px-2 py-2">Competencia</th>
-                    <th className="px-2 py-2">Entradas</th><th className="px-2 py-2">Saidas</th><th className="px-2 py-2">Saldo</th>
-                  </tr></thead>
-                  <tbody>
-                    {pagedHistoryRows.map((row) => (
-                      <tr key={`${row.codigo}-${row.competencia}`} className="border-b border-sea/10">
-                        <td className="px-2 py-2 font-semibold text-ink">{row.codigo}</td>
-                        <td className="px-2 py-2">{row.empresa ?? "-"}</td>
-                        <td className="px-2 py-2">{new Date(`${row.competencia}T12:00:00`).toLocaleDateString("pt-BR", { month: "long", year: "numeric" })}</td>
-                        <td className="px-2 py-2 text-emerald-700">{formatChartNumber(row.entradas)}</td>
-                        <td className="px-2 py-2 text-red-600">{formatChartNumber(row.saidas)}</td>
-                        <td className={`px-2 py-2 font-semibold ${row.saldo >= 0 ? "text-emerald-700" : "text-red-600"}`}>{formatChartNumber(row.saldo)}</td>
-                      </tr>
-                    ))}
-                    {pagedHistoryRows.length === 0 ? <tr><td colSpan={6} className="px-2 py-5 text-center text-ink/50">Nenhum registro corresponde à busca.</td></tr> : null}
-                  </tbody>
-                </table>
-              </div>
-              <div className="mt-3 flex items-center justify-between border-t border-sea/10 pt-3 text-xs text-ink/60">
-                <span>{filteredHistoryRows.length} registro(s) · pagina {safeHistoryPage} de {historyTotalPages}</span>
-                <div className="flex gap-2">
-                  <button type="button" onClick={() => setHistoryPage((page) => Math.max(1, page - 1))} disabled={safeHistoryPage <= 1} className="rounded-lg border border-sea/20 px-3 py-1.5 font-semibold disabled:opacity-40">Anterior</button>
-                  <button type="button" onClick={() => setHistoryPage((page) => Math.min(historyTotalPages, page + 1))} disabled={safeHistoryPage >= historyTotalPages} className="rounded-lg border border-sea/20 px-3 py-1.5 font-semibold disabled:opacity-40">Proxima</button>
-                </div>
-              </div>
-            </>
-          )}
-        </section>
-      ) : null}
-
-      <section className={`rotas-kpi-v2-main rounded-2xl border border-sea/20 bg-sand/30 p-3 md:p-4 ${activeKpiTab === "periodo" ? "" : "hidden"}`} role="tabpanel">
+      {dashboardLoading ? <p role="status" className="text-sm text-ink/60">Carregando indicadores mensais...</p> : null}
+      {dashboardError ? <p role="alert" className="text-sm text-red-600">Não foi possível carregar os indicadores: {dashboardError}</p> : null}
+      {!selectedMonth ? <p className="text-sm text-ink/60">Selecione um mês para consultar os indicadores.</p> : null}
+      {monthData?.rows.length === 0 ? <p className="text-sm text-ink/60">Nenhuma sincronização disponível para {selectedMonthLabel}.</p> : null}
+      {selectedSummary && selectedSummary.codigos > 0 && selectedSummary.parcial ? <p className="text-xs text-amber-700">Dados parciais: este mês contém consultas de intervalos menores que o mês completo ou uma sincronização ainda não concluída com sucesso.</p> : null}
+      {monthData ? (
+      <section className="rotas-kpi-v2-main rounded-2xl border border-sea/20 bg-sand/30 p-3 md:p-4" aria-label="Indicadores mensais">
         <div className="mt-3 grid gap-3 md:grid-cols-3 xl:grid-cols-6">
           {summaryCards.map((card) => (
             <button
               key={card.label}
               type="button"
               onClick={() => openKpiCardDetailModal(card.key, card.label)}
+              disabled={!monthData.rows.length}
               className="rotas-kpi-v2-metric rounded-xl border border-sea/15 bg-white p-3 text-left transition hover:border-sea/40 hover:shadow-sm"
             >
               <p className="text-[11px] uppercase tracking-[0.16em] text-ink/50">{card.label}</p>
-              <p className="mt-2 text-2xl font-semibold text-ink">{card.value}</p>
+              <p className="mt-2 text-2xl font-semibold text-ink">{monthData.rows.length ? formatChartNumber(card.value) : "—"}</p>
             </button>
           ))}
         </div>
@@ -1387,7 +1023,7 @@ export default function KPI() {
         <div className="mt-3 grid gap-3 lg:grid-cols-3">
           <DonutChartCard
             title="Distribuicao por status"
-            subtitle="Clique num status para filtrar os demais graficos."
+            subtitle="Códigos únicos por status no mês selecionado."
             data={categoryDonutData}
             emptyLabel="Ainda nao existe fechamento consolidado para este grafico."
           />
@@ -1407,51 +1043,11 @@ export default function KPI() {
           />
         </div>
 
-        <div className="mt-3 grid gap-3 lg:grid-cols-3">
-          <div className="rotas-kpi-v2-chart rounded-xl border border-sea/15 bg-white/90 p-4">
-            <h4 className="text-sm font-semibold text-ink">Movimentacoes por empresa</h4>
-            <p className="mt-1 text-[11px] text-ink/60">Entradas e saidas somadas no periodo consultado.</p>
-            <div className="mt-3 space-y-2">
-              {companySeries.labels.length === 0 ? (
-                <p className="text-xs text-ink/60">Nenhuma empresa encontrada para o filtro atual.</p>
-              ) : (
-                companySeries.labels.map((empresa, index) => {
-                  const value = companySeries.values[index] ?? 0;
-                  const maxValue = Math.max(1, ...companySeries.values);
-                  const width = `${Math.max(8, Math.round((value / maxValue) * 100))}%`;
-                  return (
-                    <button
-                      key={empresa}
-                      type="button"
-                      onClick={() => setCodesSearch(empresa)}
-                      className="w-full text-left"
-                    >
-                      <div className="flex items-center justify-between gap-2 text-xs">
-                        <span className="truncate text-ink">{empresa}</span>
-                        <span className="font-semibold text-ink">{formatChartNumber(value)}</span>
-                      </div>
-                      <div className="mt-1 h-2 rounded-full bg-sea/10">
-                        <div className="h-2 rounded-full bg-teal-600" style={{ width }} />
-                      </div>
-                    </button>
-                  );
-                })
-              )}
-            </div>
-          </div>
-          <DoubleBarChartCard
-            title="Entradas x saidas por codigo"
-            subtitle="Totais reais do intervalo selecionado."
-            labels={topMovementRows.map((row) => row.codigo)}
-            firstSeries={{ label: "Entradas", color: "#16a34a", values: topMovementRows.map((row) => row.vendas) }}
-            secondSeries={{ label: "Saidas", color: "#dc2626", values: topMovementRows.map((row) => row.cancelamentos) }}
-            emptyLabel="Ainda nao ha movimentacoes para este periodo."
-          />
-        </div>
+        <KpiMonthlyCharts data={monthData.months} />
 
         <div className="rotas-kpi-v2-chart-note mt-3 rounded-xl border border-sea/20 bg-white px-3 py-2 text-[11px] text-ink dark:border-slate-700 dark:bg-slate-900/70 dark:text-slate-200">
-          <span className="font-semibold text-ink dark:text-slate-100">Período selecionado para sincronizar:</span>{" "}
-          {formatDateBr(periodStartDate)} a {formatDateBr(periodEndDate)}. Os indicadores exibidos correspondem ao período da última sincronização concluída.
+          <span className="font-semibold text-ink dark:text-slate-100">Referência dos indicadores:</span>{" "}
+          {selectedMonthLabel}. Cada código aparece uma única vez por mês. Uma nova consulta substitui os valores anteriores do mesmo mês.
         </div>
         <div className="rotas-kpi-v2-table-panel mt-3 rounded-xl border border-sea/20 bg-white p-3">
           <div className="flex flex-wrap items-end justify-between gap-3">
@@ -1556,8 +1152,9 @@ export default function KPI() {
           ) : null}
         </div>
 
-        {pdfError && <p className="mt-3 text-xs text-red-500">{pdfError}</p>}
+        {exportError && <p className="mt-3 text-xs text-red-500">{exportError}</p>}
       </section>
+      ) : null}
     </div>
   );
 }

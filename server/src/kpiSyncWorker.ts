@@ -3,6 +3,8 @@ import { hostname } from "node:os";
 import type { PoolClient } from "pg";
 import { config } from "./config.js";
 import { createDatabasePool } from "./database.js";
+import { splitPeriodByCompetence, resolveKpiCategory, readKpiCount, type MovementRange, type KpiMovement as Movement } from "./kpiDomain.js";
+import { persistKpiMonthlyResults } from "./kpiMonthly.js";
 
 const MOVEMENTS_URL = "https://odontoart.s4e.com.br/v2/api/contratos/movimentacao-vidas";
 const COMPANY_URL = "https://odontoart.s4e.com.br/api/empresa/BuscaEmpresas";
@@ -22,8 +24,6 @@ if (WORKER_CONCURRENCY > config.PG_POOL_MAX) {
 }
 if (!odontoartToken) throw new Error("ODONTOART_TOKEN is required by the KPI worker");
 
-type MovementRange = { competence: string; from: string; to: string };
-type Movement = { competence: string; entries: number; exits: number; category: string };
 type ClaimedItem = {
   id: string;
   run_id: string;
@@ -47,24 +47,6 @@ class KpiItemError extends Error {
 const sleep = (milliseconds: number) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 const normalizeCode = (value: unknown) => String(value ?? "").replace(/\.\d+$/, "").trim();
 const normalizedCompanyCodeSql = (column: string) => `regexp_replace(btrim(${column}::text), '\\.[0-9]+$', '')`;
-
-const splitPeriodByCompetence = (from: string, to: string): MovementRange[] => {
-  const start = new Date(`${from}T00:00:00.000Z`);
-  const end = new Date(`${to}T00:00:00.000Z`);
-  const ranges: MovementRange[] = [];
-  for (let cursor = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth(), 1)); cursor <= end; cursor = new Date(Date.UTC(cursor.getUTCFullYear(), cursor.getUTCMonth() + 1, 1))) {
-    const monthStart = new Date(Date.UTC(cursor.getUTCFullYear(), cursor.getUTCMonth(), 1));
-    const monthEnd = new Date(Date.UTC(cursor.getUTCFullYear(), cursor.getUTCMonth() + 1, 0));
-    const rangeStart = monthStart < start ? start : monthStart;
-    const rangeEnd = monthEnd > end ? end : monthEnd;
-    ranges.push({
-      competence: monthStart.toISOString().slice(0, 10),
-      from: rangeStart.toISOString().slice(0, 10),
-      to: rangeEnd.toISOString().slice(0, 10),
-    });
-  }
-  return ranges;
-};
 
 const readJsonResponse = async (url: URL, stage: string) => {
   let response: Response;
@@ -112,7 +94,8 @@ const readJsonResponse = async (url: URL, stage: string) => {
   }
 };
 
-const readMovementTotals = (payload: unknown, competence: string): Movement => {
+const readMovementTotals = (payload: unknown, range: MovementRange): Movement => {
+  const { competence } = range;
   if (payload === null || typeof payload !== "object" || Array.isArray(payload)) {
     throw new KpiItemError({ stage: "movement_payload", message: `ERP movement payload is not an object for ${competence}`, httpStatus: 200, payloadPreview: JSON.stringify(payload).slice(0, 500) });
   }
@@ -122,20 +105,12 @@ const readMovementTotals = (payload: unknown, competence: string): Movement => {
   }
   const rawEntries = (total as Record<string, unknown>).entradas;
   const rawExits = (total as Record<string, unknown>).saidas;
-  const entries = typeof rawEntries === "number" ? rawEntries : Number(String(rawEntries ?? "").trim());
-  const exits = typeof rawExits === "number" ? rawExits : Number(String(rawExits ?? "").trim());
-  if (!Number.isSafeInteger(entries) || entries < 0 || !Number.isSafeInteger(exits) || exits < 0) {
+  const entries = readKpiCount(rawEntries);
+  const exits = readKpiCount(rawExits);
+  if (entries === null || exits === null) {
     throw new KpiItemError({ stage: "movement_payload", message: `ERP movement totals are invalid for ${competence}`, httpStatus: 200, payloadPreview: JSON.stringify(payload).slice(0, 500) });
   }
-  return { competence, entries, exits, category: resolveCategory(entries, exits) };
-};
-
-const resolveCategory = (entries: number, exits: number) => {
-  if (entries === 0 && exits > 0) return "So perda";
-  if (entries > 0 && exits === 0) return "So ganho";
-  if (entries > exits) return "Crescimento";
-  if (exits > entries) return "Queda";
-  return "Neutro";
+  return { ...range, entries, exits, category: resolveKpiCategory(entries, exits) };
 };
 
 const fetchMovement = async (codigo: string, range: MovementRange) => {
@@ -144,7 +119,7 @@ const fetchMovement = async (codigo: string, range: MovementRange) => {
   url.searchParams.set("data_fim", range.to);
   url.searchParams.set("codigo_empresa", codigo);
   url.searchParams.set("token", odontoartToken);
-  return readMovementTotals(await readJsonResponse(url, "fetch_movements"), range.competence);
+  return readMovementTotals(await readJsonResponse(url, "fetch_movements"), range);
 };
 
 const fetchAssociatedTotal = async (codigo: string) => {
@@ -165,8 +140,8 @@ const fetchAssociatedTotal = async (codigo: string) => {
   }
   const company = exactMatches[0] as Record<string, unknown>;
   const rawTotal = company.AssociadoTotal;
-  const total = typeof rawTotal === "number" ? rawTotal : Number(String(rawTotal ?? "").trim());
-  if (!Number.isSafeInteger(total) || total < 0) {
+  const total = readKpiCount(rawTotal);
+  if (total === null) {
     throw new KpiItemError({ stage: "fetch_associado_total", message: `ERP AssociadoTotal is invalid for code ${codigo}`, httpStatus: 200, payloadPreview: JSON.stringify(payload).slice(0, 500) });
   }
   const rawName = company.NomeFantazia ?? company.NomeFantasia ?? company.RazaoSocial;
@@ -381,36 +356,15 @@ const persistSuccess = async (
 
     const allEntries = movements.reduce((sum, movement) => sum + movement.entries, 0);
     const allExits = movements.reduce((sum, movement) => sum + movement.exits, 0);
-    const category = resolveCategory(allEntries, allExits);
-    const updatedCompanies = await client.query(
-      `UPDATE public.empresas
-       SET vidas_qtde = $2::numeric, categoria = $3, updated_at = now()
-       WHERE ${normalizedCompanyCodeSql("codigo")} = $1
-         AND (vidas_qtde IS DISTINCT FROM $2::numeric OR categoria IS DISTINCT FROM $3)`,
-      [item.codigo, associatedTotal, category],
-    );
+    const updatedCompanies = await persistKpiMonthlyResults(client, {
+      codigo: item.codigo, runId: item.run_id, companyName, associatedTotal, movements,
+    });
     const companyCount = await client.query<{ count: string }>(
       `SELECT count(*)::text AS count FROM public.empresas WHERE ${normalizedCompanyCodeSql("codigo")} = $1`,
       [item.codigo],
     );
     if (Number(companyCount.rows[0]?.count) === 0) {
       throw new Error(`Company code ${item.codigo} disappeared before KPI values could be persisted`);
-    }
-
-    for (const movement of movements) {
-      await client.query(
-        `INSERT INTO public.kpi_movimentos_mensais
-           (codigo, empresa, competencia, entradas, saidas, categoria, sync_run_id, consultado_em, updated_at)
-         VALUES ($1, $2, $3::date, $4, $5, $6, $7::uuid, now(), now())
-         ON CONFLICT (codigo, competencia) DO UPDATE
-         SET empresa = EXCLUDED.empresa, entradas = EXCLUDED.entradas, saidas = EXCLUDED.saidas,
-             categoria = EXCLUDED.categoria, sync_run_id = EXCLUDED.sync_run_id,
-             consultado_em = EXCLUDED.consultado_em, updated_at = now()
-         WHERE (kpi_movimentos_mensais.empresa, kpi_movimentos_mensais.entradas,
-                kpi_movimentos_mensais.saidas, kpi_movimentos_mensais.categoria)
-           IS DISTINCT FROM (EXCLUDED.empresa, EXCLUDED.entradas, EXCLUDED.saidas, EXCLUDED.categoria)`,
-        [item.codigo, companyName, movement.competence, movement.entries, movement.exits, movement.category, item.run_id],
-      );
     }
 
     const changed = allEntries > 0 || allExits > 0;
@@ -420,7 +374,7 @@ const persistSuccess = async (
            changed = $3, kpi_status = 'ok',
            received_value = $4::jsonb, duration_ms = $5, updated_at = now()
        WHERE id = $1::uuid AND status = 'processing' AND worker_id = $2`,
-      [item.id, workerId, changed, JSON.stringify({ code: item.codigo, entries: allEntries, exits: allExits, associado_total: associatedTotal, competencias: movements.length, empresa_rows_updated: updatedCompanies.rowCount }), durationMs],
+      [item.id, workerId, changed, JSON.stringify({ code: item.codigo, entries: allEntries, exits: allExits, associado_total: associatedTotal, competencias: movements.length, empresa_rows_updated: updatedCompanies }), durationMs],
     );
     if (finalized.rowCount !== 1) throw new Error(`KPI item ${item.id} lost its worker claim before commit`);
     await completeRunItem(client, item, false, changed);

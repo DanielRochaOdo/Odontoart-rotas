@@ -4,6 +4,7 @@ import type { Pool } from "pg";
 import { z } from "zod";
 import { withTransaction } from "../transaction.js";
 import { requireAuthenticatedUser, requireSameOrigin } from "./auth.js";
+import { readKpiMonthlyDashboard } from "../kpiMonthly.js";
 
 const runIdSchema = z.object({ runId: z.uuid() }).strict();
 const startBodySchema = z.object({
@@ -30,7 +31,7 @@ const monthlyQuerySchema = z.object({
 });
 
 const canReadKpi = (role: string) => hasSupervisorAccess(role) || role === "ASSISTENTE";
-const runSelect = `id, status, total_codes, processed_codes, remaining_codes, changed_codes, failed_codes, started_at, finished_at, source, current_code, current_stage, current_code_started_at, current_attempt, last_progress_at, period_start_date, period_end_date, error_message`;
+const runSelect = `id, status, total_codes, processed_codes, remaining_codes, changed_codes, failed_codes, started_at, finished_at, source, current_code, current_stage, current_code_started_at, current_attempt, last_progress_at, period_start_date::text, period_end_date::text, error_message`;
 
 class EmptyKpiCompanySetError extends Error {
   constructor() {
@@ -40,6 +41,16 @@ class EmptyKpiCompanySetError extends Error {
 }
 
 export const registerKpiSyncRoutes = (app: FastifyInstance, database: Pool) => {
+  app.get("/api/kpi/monthly-dashboard", async (request, reply) => {
+    const account = await requireAuthenticatedUser(request, reply, database);
+    if (!account) return;
+    if (!canReadKpi(account.role)) {
+      return reply.code(403).send({ code: "KPI_READ_FORBIDDEN", message: "Acesso restrito a supervisores e assistentes." });
+    }
+    const query = z.object({ competence: z.iso.date().refine((date) => date.endsWith("-01")) }).strict().safeParse(request.query);
+    if (!query.success) return reply.code(400).send({ code: "INVALID_KPI_COMPETENCE", message: "Informe um mês válido para consultar o KPI." });
+    return reply.send({ data: await readKpiMonthlyDashboard(database, query.data.competence) });
+  });
   app.get("/api/kpi/sync-runs/latest", async (request, reply) => {
     const account = await requireAuthenticatedUser(request, reply, database);
     if (!account) return;
@@ -82,7 +93,7 @@ export const registerKpiSyncRoutes = (app: FastifyInstance, database: Pool) => {
     const result = await database.query(
       `
         SELECT movements.id,
-               $1::uuid AS sync_run_id,
+               movements.sync_run_id,
                movements.codigo,
                movements.empresa,
                movements.competencia::text AS competencia,
@@ -96,6 +107,7 @@ export const registerKpiSyncRoutes = (app: FastifyInstance, database: Pool) => {
         JOIN public.kpi_movimentos_mensais movements ON movements.codigo = items.codigo
         WHERE items.run_id = $1::uuid
           AND items.status = 'completed'
+          AND movements.sync_run_id = items.run_id
         ORDER BY movements.competencia, movements.codigo
         LIMIT $2 OFFSET $3
       `,
@@ -138,7 +150,8 @@ export const registerKpiSyncRoutes = (app: FastifyInstance, database: Pool) => {
     }
     const result = await database.query(
       `
-        SELECT codigo, empresa, competencia::text AS competencia, entradas, saidas, saldo
+        SELECT codigo, empresa, competencia::text AS competencia, entradas, saidas, saldo, categoria,
+               period_start_date::text, period_end_date::text, consultado_em
         FROM public.kpi_movimentos_mensais
         WHERE competencia = $1::date
         ORDER BY codigo

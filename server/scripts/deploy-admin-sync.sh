@@ -2,13 +2,13 @@
 set -Eeuo pipefail
 umask 077
 
-# Deploy the reviewed ADMIN/Sync change to the existing native production stack.
+# Deploy the reviewed monthly KPI change to the existing native production stack.
 # Usage: bash server/scripts/deploy-admin-sync.sh /absolute/backup/directory
 # Recheck an already deployed stack without migrations/builds: add --verify-only
 project=odontoart-native-prod-20261201
 database_container="$project-database-1"
 gateway_container="$project-api-edge-1"
-target_migration=020_general_erp_sync.sql
+target_migration=021_kpi_monthly_periods.sql
 server_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 backup_root="${1:-}"
 verify_only=false
@@ -33,7 +33,7 @@ if [[ "$verify_only" == false ]]; then
   docker compose up --help | grep -q -- '--wait-timeout'
 
   # Check the live manifest before backups, builds or schema changes. The regular
-  # runner applies every pending migration; this deployment allows 019 and 020.
+  # runner applies every pending migration; 020 must already be applied.
   applied_manifest="$(docker exec "$database_container" sh -ec \
     'PGPASSWORD="$POSTGRES_PASSWORD" psql -X -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -At -F " " -c "SELECT name, checksum FROM public.schema_migrations ORDER BY name"')"
   [[ -n "$applied_manifest" ]]
@@ -66,7 +66,7 @@ if [[ "$verify_only" == false ]]; then
   fi
 
   phase=backup
-  backup_dir="$backup_root/admin-sync-$(date -u +%Y%m%dT%H%M%SZ)"
+  backup_dir="$backup_root/kpi-monthly-$(date -u +%Y%m%dT%H%M%SZ)"
   mkdir -p -- "$backup_root"
   mkdir -- "$backup_dir"
   printf 'Backup: %s\n' "$backup_dir"
@@ -150,9 +150,17 @@ BEGIN
     OR to_regclass('public.erp_company_adjustments') IS NULL THEN
     RAISE EXCEPTION 'General Sync migration or tables are missing after deployment';
   END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM public.schema_migrations WHERE name = '021_kpi_monthly_periods.sql'
+  ) OR NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'kpi_movimentos_mensais' AND column_name = 'period_end_date'
+  ) THEN
+    RAISE EXCEPTION 'Monthly KPI migration or period columns are missing after deployment';
+  END IF;
 END;
 $verification$;
-SELECT name, applied_at FROM public.schema_migrations WHERE name IN ('019_admin_role.sql', '020_general_erp_sync.sql') ORDER BY name;
+SELECT name, applied_at FROM public.schema_migrations WHERE name IN ('019_admin_role.sql', '020_general_erp_sync.sql', '021_kpi_monthly_periods.sql') ORDER BY name;
 SELECT enumlabel FROM pg_enum WHERE enumtypid = 'public.user_role'::regtype ORDER BY enumsortorder;
 SELECT to_regprocedure('public.guard_admin_role_assignment()') AS admin_guard;
 SQL
