@@ -10,6 +10,7 @@ import { useLocalStorageState } from "../hooks/useLocalStorageState";
 import { createDashboardLoader, type VisitLite, type AceiteLite, type ClienteLite, type HistoricalLives } from "../lib/dashboardData";
 import { DASHBOARD_DATA_CHANGED } from "../lib/dashboardCacheEvents";
 import { startActivePolling } from "../lib/activePolling";
+import { compareCommercialMonths, getCommercialCurrentMonth } from "../lib/commercialMonthComparison";
 
 const dashboardLoader = createDashboardLoader();
 
@@ -509,6 +510,7 @@ function DashboardEstrategicoForUser() {
 
   const monthStart = toYmd(startOfMonth(new Date()));
   const today = toYmd(new Date());
+  const commercialCurrentMonth = getCommercialCurrentMonth();
   const [persistedUiState, setPersistedUiState] = useLocalStorageState<DashboardEstrategicoUiState>(
     "dashboardEstrategicoUiStateV1",
     {
@@ -1408,11 +1410,7 @@ function DashboardEstrategicoForUser() {
     const recentRows = nonZeroRows.slice(-3);
     const forecastNextMonth =
       recentRows.length > 0 ? recentRows.reduce((acc, row) => acc + row.total, 0) / recentRows.length : average;
-    const best = nonZeroRows.reduce((acc, row) => (row.total > acc.total ? row : acc), { month: "", total: 0 });
-    const worst = nonZeroRows.reduce(
-      (acc, row) => (acc.total === 0 || row.total < acc.total ? row : acc),
-      { month: "", total: 0 },
-    );
+    const monthComparison = compareCommercialMonths(historicalMonthlyTotals, commercialCurrentMonth);
     const selectedColor =
       sellersTotals.find((item) => item.seller === activeSeller)?.color ?? COMMERCIAL_COLORS[0];
     const bestTeamEntry = Array.from(teamTotals.entries()).sort((a, b) => b[1] - a[1])[0] ?? null;
@@ -1440,8 +1438,7 @@ function DashboardEstrategicoForUser() {
       last,
       variationPct,
       forecastNextMonth,
-      best,
-      worst,
+      monthComparison,
       selectedColor,
       bestTeam,
       bestSeller,
@@ -1449,6 +1446,7 @@ function DashboardEstrategicoForUser() {
   }, [
     clientesMap,
     commercialHighlight,
+    commercialCurrentMonth,
     filteredVisits,
     from,
     historicalVisits,
@@ -1535,10 +1533,19 @@ function DashboardEstrategicoForUser() {
         { Indicador: "Vidas melhor equipe", Valor: commercialModel.bestTeam?.total ?? 0 },
         { Indicador: "Melhor vendedor", Valor: commercialModel.bestSeller?.seller ?? "-" },
         { Indicador: "Vidas melhor vendedor", Valor: commercialModel.bestSeller?.total ?? 0 },
-        { Indicador: "Melhor mes", Valor: commercialModel.best.month || "-" },
-        { Indicador: "Vidas melhor mes", Valor: commercialModel.best.total },
-        { Indicador: "Menor mes com movimento", Valor: commercialModel.worst.month || "-" },
-        { Indicador: "Vidas menor mes", Valor: commercialModel.worst.total },
+        { Indicador: "Base da comparação mensal", Valor: "Histórico de meses encerrados com movimento; filtros de vendedor e supervisor aplicados" },
+        { Indicador: "Meses na comparação", Valor: commercialModel.monthComparison.monthCount },
+        { Indicador: "Comparação mensal", Valor: commercialModel.monthComparison.status === "insufficient"
+          ? "Histórico insuficiente: são necessários pelo menos dois meses encerrados com movimento"
+          : commercialModel.monthComparison.status === "tie"
+            ? `Empate: ${commercialModel.monthComparison.total} vidas em cada mês`
+            : "Meses com maior e menor quantidade de vidas" },
+        ...(commercialModel.monthComparison.status === "compared" ? [
+          { Indicador: "Melhor mês encerrado", Valor: commercialModel.monthComparison.best.month },
+          { Indicador: "Vidas melhor mês", Valor: commercialModel.monthComparison.best.total },
+          { Indicador: "Menor mês encerrado com movimento", Valor: commercialModel.monthComparison.worst.month },
+          { Indicador: "Vidas menor mês", Valor: commercialModel.monthComparison.worst.total },
+        ] : []),
       ] },
     ],
     cobertura: [
@@ -2101,17 +2108,30 @@ function DashboardEstrategicoForUser() {
                   <p className="mt-1 text-xs text-ink/60">Baseada na media dos ultimos meses com movimento.</p>
                 </article>
                 <article className="dashboard-card rounded-2xl p-4">
-                  <p className="text-xs font-semibold uppercase tracking-wide text-ink/60">Melhor x menor mes</p>
-                  <div className="mt-2 space-y-1 text-sm">
-                    <p>
-                      <span className="font-semibold text-sea">{formatMonthTick(commercialModel.best.month)}:</span>{" "}
-                      {formatNumber(commercialModel.best.total)}
+                  <p className="text-xs font-semibold uppercase tracking-wide text-ink/60">Melhor x menor mês</p>
+                  {commercialModel.monthComparison.status === "compared" ? (
+                    <div className="mt-2 space-y-1 text-sm">
+                      <p>
+                        <span className="font-semibold text-sea">Melhor · {formatMonthTick(commercialModel.monthComparison.best.month)}:</span>{" "}
+                        {formatNumber(commercialModel.monthComparison.best.total)} vidas
+                      </p>
+                      <p>
+                        <span className="font-semibold text-amber-700">Menor · {formatMonthTick(commercialModel.monthComparison.worst.month)}:</span>{" "}
+                        {formatNumber(commercialModel.monthComparison.worst.total)} vidas
+                      </p>
+                    </div>
+                  ) : commercialModel.monthComparison.status === "tie" ? (
+                    <p className="mt-2 text-sm text-ink">
+                      Empate nos {commercialModel.monthComparison.monthCount} meses: {formatNumber(commercialModel.monthComparison.total)} vidas em cada mês.
                     </p>
-                    <p>
-                      <span className="font-semibold text-amber-700">{formatMonthTick(commercialModel.worst.month)}:</span>{" "}
-                      {formatNumber(commercialModel.worst.total)}
+                  ) : (
+                    <p className="mt-2 text-sm text-ink">
+                      Ainda não há dois meses encerrados com movimento para comparar.
                     </p>
-                  </div>
+                  )}
+                  <p className="mt-2 text-xs text-ink/60">
+                    Histórico de meses encerrados com movimento. Respeita vendedor e supervisor; independe do período selecionado.
+                  </p>
                 </article>
               </section>
 

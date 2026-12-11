@@ -19,6 +19,7 @@
     "test:kpi-monthly": "node --no-wasm-code-gc --import tsx --test server/tests/kpiMonthly.test.ts",
     "test:agenda-companies": "node --no-wasm-code-gc --import tsx --test server/tests/agendaCompanies.test.ts",
     "test:supervisor-flags": "node --no-wasm-code-gc --import tsx --test server/tests/supervisorFlags.test.ts",
+    "test:commercial-month-comparison": "tsx --test scripts/test_commercial_month_comparison.ts",
     "test:io": "tsx scripts/test_io_optimizations.ts && tsx scripts/test_io_sql.ts"
   },
   "dependencies": {
