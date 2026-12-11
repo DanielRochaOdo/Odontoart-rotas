@@ -18,6 +18,7 @@
     "test:kpi-sync-progress": "tsx scripts/test_kpi_sync_progress.ts",
     "test:kpi-monthly": "node --no-wasm-code-gc --import tsx --test server/tests/kpiMonthly.test.ts",
     "test:agenda-companies": "node --no-wasm-code-gc --import tsx --test server/tests/agendaCompanies.test.ts",
+    "test:supervisor-flags": "node --no-wasm-code-gc --import tsx --test server/tests/supervisorFlags.test.ts",
     "test:io": "tsx scripts/test_io_optimizations.ts && tsx scripts/test_io_sql.ts"
   },
   "dependencies": {
