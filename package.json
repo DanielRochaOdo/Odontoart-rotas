@@ -17,6 +17,7 @@
     "test:erp-sync": "tsx --test server/tests/erpSync.test.ts",
     "test:kpi-sync-progress": "tsx scripts/test_kpi_sync_progress.ts",
     "test:kpi-monthly": "node --no-wasm-code-gc --import tsx --test server/tests/kpiMonthly.test.ts",
+    "test:agenda-companies": "node --no-wasm-code-gc --import tsx --test server/tests/agendaCompanies.test.ts",
     "test:io": "tsx scripts/test_io_optimizations.ts && tsx scripts/test_io_sql.ts"
   },
   "dependencies": {

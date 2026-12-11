@@ -589,6 +589,8 @@ const buildEmptyAgendaFilters = () => ({
   },
 });
 
+const COLLAPSED_FILTER_CHIP_LIMIT = 10;
+
 export default function Agenda() {
   const { role, session } = useAuth();
   const canAccess = hasSupervisorAccess(role) || role === "ASSISTENTE";
@@ -598,6 +600,7 @@ export default function Agenda() {
     clearFilters: clearAppliedFilters,
   } = useAgendaFilters("routesTableFiltersV2");
   const [filters, setDraftFilters] = useState(() => appliedFilters);
+  const [showAllFilterChips, setShowAllFilterChips] = useState(false);
   const setFilters = setDraftFilters;
   const [companyNameQuery, setCompanyNameQuery] = useState("");
   const [companyCodeQuery, setCompanyCodeQuery] = useState("");
@@ -1694,9 +1697,6 @@ export default function Agenda() {
         });
       } catch (err) {
         if (!active) return;
-        if (cached) {
-          return;
-        }
         setError(err instanceof Error ? err.message : "Erro ao carregar agenda");
         setData([]);
         setTotalCount(null);
@@ -1712,6 +1712,7 @@ export default function Agenda() {
       active = false;
     };
   }, [
+    appliedCompanyAddressQuery,
     appliedCompanyCodeQuery,
     appliedCompanyNameQuery,
     appliedFilters,
@@ -3084,7 +3085,7 @@ export default function Agenda() {
     }
 
     return chips;
-  }, [companyCodeQuery, companyNameQuery, filters, setFilters]);
+  }, [companyAddressQuery, companyCodeQuery, companyNameQuery, filters, setFilters]);
 
   const hasActiveCompanySearch = useMemo(
     () =>
@@ -3247,6 +3248,7 @@ export default function Agenda() {
   };
 
   const handleApplySearch = () => {
+    setShowAllFilterChips(false);
     setAppliedFilters(filters);
     setAppliedCompanyNameQuery(companyNameQuery.trim());
     setAppliedCompanyCodeQuery(companyCodeQuery.trim());
@@ -3257,6 +3259,7 @@ export default function Agenda() {
   };
 
   const handleClearFilters = () => {
+    setShowAllFilterChips(false);
     const emptyFilters = buildEmptyAgendaFilters();
     setDraftFilters(emptyFilters);
     clearAppliedFilters();
@@ -5353,18 +5356,29 @@ export default function Agenda() {
 
 
       {activeChips.length > 0 && (
-        <div className="flex flex-wrap gap-2">
-          {activeChips.map((chip) => (
+        <div id="agenda-active-filters" className="flex flex-wrap items-center gap-2">
+          {(showAllFilterChips ? activeChips : activeChips.slice(0, COLLAPSED_FILTER_CHIP_LIMIT)).map((chip) => (
             <button
               key={chip.id}
               type="button"
               onClick={chip.onRemove}
-              className="inline-flex items-center gap-1 rounded-full border border-sea/30 bg-white/80 px-3 py-1 text-xs text-sea hover:border-sea hover:text-seaLight"
+              className="inline-flex max-w-full items-center gap-1 rounded-full border border-sea/30 bg-white/80 px-3 py-1 text-xs text-sea hover:border-sea hover:text-seaLight"
             >
-              <span>{chip.label}</span>
-              <X size={12} aria-hidden />
+              <span className="min-w-0 break-words">{chip.label}</span>
+              <X size={12} className="shrink-0" aria-hidden />
             </button>
           ))}
+          {activeChips.length > COLLAPSED_FILTER_CHIP_LIMIT && (
+            <button
+              type="button"
+              aria-expanded={showAllFilterChips}
+              aria-controls="agenda-active-filters"
+              onClick={() => setShowAllFilterChips((previous) => !previous)}
+              className="rounded-full border border-sea/30 px-3 py-1 text-xs font-semibold text-sea hover:bg-sea/10"
+            >
+              {showAllFilterChips ? "Ver menos" : `Ver mais (${activeChips.length - COLLAPSED_FILTER_CHIP_LIMIT})`}
+            </button>
+          )}
         </div>
       )}
 

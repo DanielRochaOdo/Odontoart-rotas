@@ -6,7 +6,8 @@ import { requireAuthenticatedUser } from "./auth.js";
 
 const agendaColumnsSchema = z.record(
   z.string(),
-  z.array(z.string().trim().min(1).max(200)).max(200),
+  // Every option returned from the database must remain selectable, including select-all.
+  z.array(z.string().trim().min(1)),
 ).superRefine((columns, context) => {
   const supportedColumns = new Set([
     "vendedor", "cod_1", "bairro", "cidade", "uf", "grupo", "perfil_visita",
@@ -40,7 +41,7 @@ const pageBodySchema = z.object({
   companyName: z.string().trim().max(200).optional(),
   companyCode: z.string().trim().max(200).optional(),
   companyAddress: z.string().trim().max(200).optional(),
-  supervisorNames: z.array(z.string().trim().min(1).max(200)).max(100),
+  supervisorNames: z.array(z.string().trim().min(1)),
   supervisorFlagValues: z.array(z.enum(["CINZA", "VERDE", "AMARELO", "VERMELHO"])).max(4),
   latestVisitBounds: z.object({
     from: z.iso.date().nullable(),
@@ -144,10 +145,12 @@ export const registerAgendaCompanyRoutes = (app: FastifyInstance, database: Pool
 
     const parsed = pageBodySchema.safeParse(request.body);
     if (!parsed.success) {
+      const issues = parsed.error.issues.map(({ path, code, message }) => ({ path, code, message }));
+      const fields = [...new Set(issues.map(({ path }) => path.join(".")))];
       return reply.code(400).send({
         code: "INVALID_AGENDA_COMPANY_PAGE_REQUEST",
-        message: "Os filtros ou a paginação da Agenda são inválidos.",
-        issues: parsed.error.issues.map(({ path, code }) => ({ path, code })),
+        message: `Os filtros ou a paginação da Agenda são inválidos. Verifique: ${fields.join(", ")}.`,
+        details: { issues },
       });
     }
 

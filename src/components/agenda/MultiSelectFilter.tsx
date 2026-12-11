@@ -114,6 +114,14 @@ export default function MultiSelectFilter({
     const term = normalizeSearchText(query);
     return mergedOptions.filter((option) => normalizeSearchText(option).includes(term));
   }, [mergedOptions, query]);
+  const filteredOptionKeys = useMemo(
+    () => new Set(filteredOptions.map(normalizeOptionKey)),
+    [filteredOptions],
+  );
+  const selectedOptionKeys = useMemo(
+    () => new Set(draft.map(normalizeOptionKey)),
+    [draft],
+  );
 
   const toggleValue = (option: string) => {
     const canonical = canonicalizeValue(option);
@@ -168,10 +176,9 @@ export default function MultiSelectFilter({
                   type="button"
                   className="text-xs text-sea dark:text-seaLight"
                   onClick={() => {
-                    setDraft([]);
-                    setQuery("");
-                    onApply([]);
-                    setOpen(false);
+                    const next = draft.filter((item) => !filteredOptionKeys.has(normalizeOptionKey(item)));
+                    setDraft(next);
+                    onApply(next);
                   }}
                 >
                   Limpar
@@ -192,7 +199,7 @@ export default function MultiSelectFilter({
                   <p className="text-xs text-ink/60">Nenhuma opcao</p>
                 ) : (
                   filteredOptions.map((option) => {
-                    const checked = draft.some((item) => areSameOption(item, option));
+                    const checked = selectedOptionKeys.has(normalizeOptionKey(option));
                     return (
                       <button
                         key={option}
@@ -212,14 +219,17 @@ export default function MultiSelectFilter({
                 <button
                   type="button"
                   className="text-xs text-ink/60 dark:text-slate-300"
-                  onClick={() => setDraft(dedupeOptions(filteredOptions.map((item) => canonicalizeValue(item))))}
+                  onClick={() => setDraft((prev) => dedupeOptions([
+                    ...prev,
+                    ...filteredOptions.map((item) => canonicalizeValue(item)),
+                  ]))}
                 >
                   Selecionar todos
                 </button>
                 <button
                   type="button"
                   className="rounded-lg bg-sea px-3 py-1 text-xs font-semibold text-white shadow dark:bg-seaLight dark:text-slate-950"
-                onClick={() => {
+                  onClick={() => {
                     onApply(draft);
                     setOpen(false);
                   }}
