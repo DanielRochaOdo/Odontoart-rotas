@@ -10,7 +10,7 @@ import { useLocalStorageState } from "../hooks/useLocalStorageState";
 import { createDashboardLoader, type VisitLite, type AceiteLite, type ClienteLite, type HistoricalLives } from "../lib/dashboardData";
 import { DASHBOARD_DATA_CHANGED } from "../lib/dashboardCacheEvents";
 import { startActivePolling } from "../lib/activePolling";
-import { compareCommercialMonths, getCommercialCurrentMonth } from "../lib/commercialMonthComparison";
+import { calculateLivesPerVisit } from "../lib/commercialVisitProductivity";
 
 const dashboardLoader = createDashboardLoader();
 
@@ -510,7 +510,6 @@ function DashboardEstrategicoForUser() {
 
   const monthStart = toYmd(startOfMonth(new Date()));
   const today = toYmd(new Date());
-  const commercialCurrentMonth = getCommercialCurrentMonth();
   const [persistedUiState, setPersistedUiState] = useLocalStorageState<DashboardEstrategicoUiState>(
     "dashboardEstrategicoUiStateV1",
     {
@@ -1344,6 +1343,15 @@ function DashboardEstrategicoForUser() {
         ? commercialHighlight.value
         : null;
     const activeTeam = commercialHighlight?.type === "team" ? commercialHighlight.value : null;
+    const visitProductivity = calculateLivesPerVisit(filteredVisits.filter((visit) => {
+      if (activeSeller && normalizeFilterValue(getSellerLabelFromVisit(visit, profilesMap)) !== normalizeFilterValue(activeSeller)) {
+        return false;
+      }
+      if (activeTeam && (!visit.assigned_to_user_id || vendorSupervisorMap.get(visit.assigned_to_user_id) !== activeTeam)) {
+        return false;
+      }
+      return true;
+    }));
     const selectedTotals = activeSeller
       ? sellerMonthTotals.get(activeSeller) ?? new Map<string, number>()
       : Array.from(sellerMonthTotals.values()).reduce((acc, byMonth) => {
@@ -1410,7 +1418,6 @@ function DashboardEstrategicoForUser() {
     const recentRows = nonZeroRows.slice(-3);
     const forecastNextMonth =
       recentRows.length > 0 ? recentRows.reduce((acc, row) => acc + row.total, 0) / recentRows.length : average;
-    const monthComparison = compareCommercialMonths(historicalMonthlyTotals, commercialCurrentMonth);
     const selectedColor =
       sellersTotals.find((item) => item.seller === activeSeller)?.color ?? COMMERCIAL_COLORS[0];
     const bestTeamEntry = Array.from(teamTotals.entries()).sort((a, b) => b[1] - a[1])[0] ?? null;
@@ -1438,7 +1445,7 @@ function DashboardEstrategicoForUser() {
       last,
       variationPct,
       forecastNextMonth,
-      monthComparison,
+      visitProductivity,
       selectedColor,
       bestTeam,
       bestSeller,
@@ -1446,7 +1453,6 @@ function DashboardEstrategicoForUser() {
   }, [
     clientesMap,
     commercialHighlight,
-    commercialCurrentMonth,
     filteredVisits,
     from,
     historicalVisits,
@@ -1533,19 +1539,13 @@ function DashboardEstrategicoForUser() {
         { Indicador: "Vidas melhor equipe", Valor: commercialModel.bestTeam?.total ?? 0 },
         { Indicador: "Melhor vendedor", Valor: commercialModel.bestSeller?.seller ?? "-" },
         { Indicador: "Vidas melhor vendedor", Valor: commercialModel.bestSeller?.total ?? 0 },
-        { Indicador: "Base da comparação mensal", Valor: "Histórico de meses encerrados com movimento; filtros de vendedor e supervisor aplicados" },
-        { Indicador: "Meses na comparação", Valor: commercialModel.monthComparison.monthCount },
-        { Indicador: "Comparação mensal", Valor: commercialModel.monthComparison.status === "insufficient"
-          ? "Histórico insuficiente: são necessários pelo menos dois meses encerrados com movimento"
-          : commercialModel.monthComparison.status === "tie"
-            ? `Empate: ${commercialModel.monthComparison.total} vidas em cada mês`
-            : "Meses com maior e menor quantidade de vidas" },
-        ...(commercialModel.monthComparison.status === "compared" ? [
-          { Indicador: "Melhor mês encerrado", Valor: commercialModel.monthComparison.best.month },
-          { Indicador: "Vidas melhor mês", Valor: commercialModel.monthComparison.best.total },
-          { Indicador: "Menor mês encerrado com movimento", Valor: commercialModel.monthComparison.worst.month },
-          { Indicador: "Vidas menor mês", Valor: commercialModel.monthComparison.worst.total },
-        ] : []),
+        { Indicador: "Vidas por visita realizada", Valor: commercialModel.visitProductivity.average === null
+          ? "Sem base de cálculo" : Number(commercialModel.visitProductivity.average.toFixed(2)) },
+        { Indicador: "Vidas nas visitas consideradas", Valor: commercialModel.visitProductivity.totalLives },
+        { Indicador: "Visitas realizadas no recorte", Valor: commercialModel.visitProductivity.performedVisits },
+        { Indicador: "Visitas realizadas com vidas informadas", Valor: commercialModel.visitProductivity.visitsWithLives },
+        { Indicador: "Visitas realizadas sem vidas informadas", Valor: commercialModel.visitProductivity.missingLives },
+        { Indicador: "Base da média por visita", Valor: "Vidas registradas ÷ visitas realizadas com quantidade informada, incluindo zero; respeita período, vendedor, supervisor e equipe" },
       ] },
     ],
     cobertura: [
@@ -2108,30 +2108,25 @@ function DashboardEstrategicoForUser() {
                   <p className="mt-1 text-xs text-ink/60">Baseada na media dos ultimos meses com movimento.</p>
                 </article>
                 <article className="dashboard-card rounded-2xl p-4">
-                  <p className="text-xs font-semibold uppercase tracking-wide text-ink/60">Melhor x menor mês</p>
-                  {commercialModel.monthComparison.status === "compared" ? (
-                    <div className="mt-2 space-y-1 text-sm">
-                      <p>
-                        <span className="font-semibold text-sea">Melhor · {formatMonthTick(commercialModel.monthComparison.best.month)}:</span>{" "}
-                        {formatNumber(commercialModel.monthComparison.best.total)} vidas
-                      </p>
-                      <p>
-                        <span className="font-semibold text-amber-700">Menor · {formatMonthTick(commercialModel.monthComparison.worst.month)}:</span>{" "}
-                        {formatNumber(commercialModel.monthComparison.worst.total)} vidas
-                      </p>
-                    </div>
-                  ) : commercialModel.monthComparison.status === "tie" ? (
-                    <p className="mt-2 text-sm text-ink">
-                      Empate nos {commercialModel.monthComparison.monthCount} meses: {formatNumber(commercialModel.monthComparison.total)} vidas em cada mês.
-                    </p>
-                  ) : (
-                    <p className="mt-2 text-sm text-ink">
-                      Ainda não há dois meses encerrados com movimento para comparar.
-                    </p>
-                  )}
-                  <p className="mt-2 text-xs text-ink/60">
-                    Histórico de meses encerrados com movimento. Respeita vendedor e supervisor; independe do período selecionado.
+                  <p className="text-xs font-semibold uppercase tracking-wide text-ink/60">Vidas por visita realizada</p>
+                  <p className="mt-2 text-2xl font-semibold text-sea">
+                    {commercialModel.visitProductivity.average === null
+                      ? "—"
+                      : commercialModel.visitProductivity.average.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </p>
+                  <p className="mt-1 text-xs text-ink/60">
+                    {commercialModel.visitProductivity.visitsWithLives > 0
+                      ? `${formatNumber(commercialModel.visitProductivity.totalLives)} vidas em ${formatNumber(commercialModel.visitProductivity.visitsWithLives)} visita(s) realizada(s) com quantidade informada.`
+                      : commercialModel.visitProductivity.performedVisits === 0
+                        ? "Sem visitas realizadas no período selecionado."
+                        : "As visitas realizadas estão sem quantidade de vidas informada."}
+                  </p>
+                  {commercialModel.visitProductivity.missingLives > 0 ? (
+                    <p className="mt-2 text-xs text-amber-700 dark:text-amber-300">
+                      {formatNumber(commercialModel.visitProductivity.missingLives)} visita(s) sem quantidade informada, fora da média.
+                    </p>
+                  ) : null}
+                  <p className="mt-2 text-xs text-ink/60">Inclui visitas com zero vidas. Respeita o período e os filtros selecionados.</p>
                 </article>
               </section>
 
