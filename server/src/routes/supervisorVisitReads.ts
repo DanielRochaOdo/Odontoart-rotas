@@ -61,12 +61,14 @@ export const registerSupervisorVisitReadRoutes = (app: FastifyInstance, database
                  v.supervisor_reason,
                  row_number() OVER (
                    PARTITION BY v.empresa_id
-                   ORDER BY v.completed_at DESC, v.visit_date DESC, v.id DESC
+                   ORDER BY v.visit_date DESC, v.completed_at DESC, v.id DESC
                  ) AS visit_rank
           FROM public.visits v
           WHERE v.empresa_id = ANY($1::uuid[])
             AND v.visit_type = 'SUPERVISOR_RELACIONAMENTO'
             AND v.completed_at IS NOT NULL
+            AND v.no_visit_reason IS NULL
+            AND v.deleted_at IS NULL
             AND (
               $2::uuid IS NULL
               OR v.assigned_to_user_id = $2::uuid

@@ -489,7 +489,7 @@ const getSupervisorFlagTooltip = (flag: SupervisorEmpresaFlagInfo | undefined) =
   const supervisorLabel = flag.supervisorName?.trim() || "-";
   const vidasLabel = flag.completedVidas ?? "-";
   return [
-    `ultima visita ${formatDate(flag.lastVisitDate)}`,
+    `última visita de supervisor ${formatDate(flag.lastVisitDate)} (há ${flag.daysSince} dias)`,
     `supervisor ${supervisorLabel}`,
     `vidas ${vidasLabel}`,
     `motivo ${reasonLabel}`,
@@ -1823,8 +1823,6 @@ export default function Agenda() {
 
   const excludedAgendaSet = useMemo(() => new Set(excludedAgendaIds), [excludedAgendaIds]);
 
-  const appliedSupervisorFlagFilters = appliedFilters.columns.supervisor_flag ?? [];
-
   const displayData = useMemo(() => {
     if (hasSupervisorAccess(role) && (supervisorFlagsLoading || supervisorFlagsError)) return [];
     const sortedRows =
@@ -1846,17 +1844,10 @@ export default function Agenda() {
             });
           })();
 
-    const supervisorFlagFilteredRows =
-      appliedSupervisorFlagFilters.length > 0
-        ? sortedRows.filter((row) =>
-            appliedSupervisorFlagFilters.includes(supervisorFlagByAgendaId[row.id]?.color ?? "CINZA"),
-          )
-        : sortedRows;
-
-    if (excludedAgendaSet.size === 0) return supervisorFlagFilteredRows;
-    return supervisorFlagFilteredRows.filter((row) => !excludedAgendaSet.has(row.id));
+    // The API applies visit flags before pagination and calculates the matching total.
+    if (excludedAgendaSet.size === 0) return sortedRows;
+    return sortedRows.filter((row) => !excludedAgendaSet.has(row.id));
   }, [
-    appliedSupervisorFlagFilters,
     data,
     excludedAgendaSet,
     role,
@@ -1864,7 +1855,6 @@ export default function Agenda() {
     sorting,
     supervisorFlagsError,
     supervisorFlagsLoading,
-    supervisorFlagByAgendaId,
   ]);
 
   const selectedAgendaSet = useMemo(() => new Set(selectedAgendaIds), [selectedAgendaIds]);
@@ -3646,6 +3636,9 @@ export default function Agenda() {
                         }
                       />
                     </div>
+                    <span className="text-[10px] text-ink/55 dark:text-slate-400">
+                      Dias desde a última visita realizada por um supervisor.
+                    </span>
                   </label>
                 ) : null}
                 <label className="flex flex-col gap-0.5">

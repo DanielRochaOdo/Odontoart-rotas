@@ -237,18 +237,10 @@ export const registerAgendaCompanyRoutes = (app: FastifyInstance, database: Pool
               AND v.empresa_id = e.id
               AND v.visit_type = 'SUPERVISOR_RELACIONAMENTO'
               AND v.completed_at IS NOT NULL
+              AND v.no_visit_reason IS NULL
+              AND v.deleted_at IS NULL
               AND v.visit_date IS NOT NULL
-              AND (
-                $15::text NOT IN ('SUPERVISOR', 'ADMIN')
-                OR v.assigned_to_user_id = $16::uuid
-                OR EXISTS (
-                  SELECT 1
-                  FROM public.visit_supervisors vs
-                  WHERE vs.visit_id = v.id
-                    AND vs.supervisor_user_id = $16::uuid
-                )
-              )
-            ORDER BY v.completed_at DESC, v.visit_date DESC, v.id DESC
+            ORDER BY v.visit_date DESC, v.completed_at DESC, v.id DESC
             LIMIT 1
           ) supervisor_latest ON true
           WHERE (
@@ -431,8 +423,6 @@ export const registerAgendaCompanyRoutes = (app: FastifyInstance, database: Pool
         companyCode || null,
         companyAddress || null,
         supervisorFlagValues,
-        account.role,
-        account.id,
       ],
     );
 

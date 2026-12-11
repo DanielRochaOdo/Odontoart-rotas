@@ -37,23 +37,34 @@ export type SupervisorDescricaoVisita =
 
 export type SupervisorEmpresaFlagColor = "CINZA" | "VERDE" | "AMARELO" | "VERMELHO";
 
+const supervisorDateFormatter = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "America/Fortaleza",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
 export const parseDateKey = (value: string | null | undefined) => {
   if (!value) return "";
-  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    const parsed = new Date(`${value}T00:00:00Z`);
+    if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value) {
+      throw new Error(`Data inválida para a visita de supervisão: ${value}.`);
+    }
+    return value;
+  }
   const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return "";
-  const local = new Date(parsed.getTime() - parsed.getTimezoneOffset() * 60000);
-  return local.toISOString().slice(0, 10);
+  if (Number.isNaN(parsed.getTime())) {
+    throw new Error(`Data inválida para a visita de supervisão: ${value}.`);
+  }
+  return supervisorDateFormatter.format(parsed);
 };
 
 export const daysSinceDateKey = (dateKey: string, now = new Date()) => {
   if (!dateKey) return null;
-  const anchor = new Date(`${dateKey}T12:00:00`);
-  if (Number.isNaN(anchor.getTime())) return null;
-  const today = new Date(now);
-  today.setHours(12, 0, 0, 0);
-  const diffMs = today.getTime() - anchor.getTime();
-  return Math.floor(diffMs / 86400000);
+  const anchor = Date.parse(`${parseDateKey(dateKey)}T00:00:00Z`);
+  const today = Date.parse(`${supervisorDateFormatter.format(now)}T00:00:00Z`);
+  return (today - anchor) / 86400000;
 };
 
 export const getSupervisorEmpresaFlagColor = (daysSince: number | null): SupervisorEmpresaFlagColor => {
@@ -63,9 +74,9 @@ export const getSupervisorEmpresaFlagColor = (daysSince: number | null): Supervi
   return "VERMELHO";
 };
 
-export const getSupervisorEmpresaFlagMeta = (lastVisitDate: string | null | undefined) => {
+export const getSupervisorEmpresaFlagMeta = (lastVisitDate: string | null | undefined, now = new Date()) => {
   const key = parseDateKey(lastVisitDate);
-  const daysSince = daysSinceDateKey(key);
+  const daysSince = daysSinceDateKey(key, now);
   const color = getSupervisorEmpresaFlagColor(daysSince);
   return { color, daysSince, lastVisitDate: key || null };
 };
