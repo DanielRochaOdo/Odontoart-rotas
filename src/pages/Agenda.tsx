@@ -4341,8 +4341,12 @@ export default function Agenda() {
                     onChange={(event) => setVisitDate(event.target.value)}
                     id="agenda-generate-visit-date"
                     name="agendaGenerateVisitDate"
+                    aria-describedby="agenda-generate-visit-date-help"
                     className="rounded-lg border border-sea/20 bg-white px-2 py-2 text-xs text-ink outline-none focus:border-sea"
                   />
+                  <span id="agenda-generate-visit-date-help" className="text-[11px] font-normal text-ink/60">
+                    Datas passadas também são permitidas.
+                  </span>
                 </label>
 
                 {inactiveWarningsError && (
