@@ -286,6 +286,26 @@
   box-shadow: inset 0 1px 0 var(--kv2-highlight);
 }
 
+dialog.rotas-kpi-v2-history-dialog {
+  position: fixed;
+  inset: 0;
+  width: min(960px, calc(100vw - 24px));
+  max-width: none;
+  max-height: calc(100dvh - 24px);
+  margin: auto;
+  padding: 0;
+  overflow: auto;
+  border: 1px solid var(--kv2-border-strong);
+  border-radius: 20px;
+  color: rgb(var(--theme-text));
+  background: rgb(var(--theme-surface-strong)) !important;
+  box-shadow: 0 24px 58px rgba(0, 0, 0, .3);
+  text-transform: none;
+}
+dialog.rotas-kpi-v2-history-dialog::backdrop { background: rgba(0, 0, 0, .6); }
+.rotas-kpi-v2-history-content { min-width: 0; }
+.rotas-kpi-v2-history-content summary:focus-visible { outline: 2px solid rgb(var(--theme-accent-action)); outline-offset: 2px; }
+
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .rotas-kpi-v2, .rotas-kpi-v2-portal {
     --kv2-pane: rgb(var(--theme-surface-strong) / .96);

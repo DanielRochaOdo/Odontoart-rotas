@@ -92,3 +92,29 @@ export const readKpiMonthlyDashboard = async (database: Pick<Pool, "query">, com
   );
   return result.rows[0];
 };
+
+export const readKpiCodeHistory = async (database: Pick<Pool, "query">, codigo: string, referenceDate: Date) => {
+  const result = await database.query(
+    `WITH reference AS (
+       SELECT date_trunc('month', $2::timestamptz AT TIME ZONE 'America/Fortaleza')::date AS competencia
+     ), months AS (
+       SELECT month::date AS competencia
+       FROM reference, generate_series(reference.competencia - interval '11 months', reference.competencia, interval '1 month') AS month
+     )
+     SELECT months.competencia::text, m.categoria, m.entradas, m.saidas, m.saldo,
+            m.period_start_date::text, m.period_end_date::text, m.consultado_em,
+            CASE WHEN m.codigo IS NOT NULL THEN
+              m.period_start_date IS NULL OR m.period_end_date IS NULL
+              OR m.period_start_date <> months.competencia
+              OR m.period_end_date <> (months.competencia + interval '1 month - 1 day')::date
+              OR (m.consultado_em AT TIME ZONE 'America/Fortaleza')::date < (months.competencia + interval '1 month - 1 day')::date
+              OR run.id IS NULL OR run.status <> 'success'
+            END AS parcial
+     FROM months
+     LEFT JOIN public.kpi_movimentos_mensais m ON m.competencia = months.competencia AND m.codigo = $1
+     LEFT JOIN public.kpi_sync_runs run ON run.id = m.sync_run_id
+     ORDER BY months.competencia`,
+    [codigo, referenceDate.toISOString()],
+  );
+  return result.rows;
+};

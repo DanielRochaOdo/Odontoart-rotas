@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 import type { Pool, PoolClient } from "pg";
 import { readKpiCount, resolveKpiCategory, splitPeriodByCompetence } from "../src/kpiDomain.js";
-import { persistKpiMonthlyResults, readKpiMonthlyDashboard } from "../src/kpiMonthly.js";
+import { persistKpiMonthlyResults, readKpiCodeHistory, readKpiMonthlyDashboard } from "../src/kpiMonthly.js";
 
 test("ranges split at real month boundaries, preserve partial endpoints and handle leap years", () => {
   assert.deepEqual(splitPeriodByCompetence("2026-01-01", "2026-04-15"), [
@@ -114,7 +114,62 @@ test("lives use latest complete observed monthly reading, deduplicate codes and 
   dashboard = await readKpiMonthlyDashboard(db,"2026-12-01"); assert.equal(dashboard.months[11].total_vidas,90);
 });
 
-test("monthly dashboard API enforces session, roles and month validation and isolates run results", async t => {
+test("code history preserves monthly statuses, gaps and replacements across years without mixing companies", async t => {
+  const { pg, db, run, save } = await setup(); t.after(() => pg.close());
+  const records = [
+    ["2026-01-01", "2026-01-31", 9, 0],
+    ["2026-02-01", "2026-02-28", 0, 3],
+    ["2026-03-01", "2026-03-31", 1, 4],
+    ["2026-04-01", "2026-04-30", 0, 0],
+    ["2026-05-01", "2026-05-31", 8, 2],
+    ["2026-06-01", "2026-06-30", 5, 0],
+    ["2027-01-01", "2027-01-15", 2, 9],
+    ["2027-02-01", "2027-02-28", 9, 0],
+  ] as const;
+  for (const [from, to, entries, exits] of records) {
+    const id = await run(from, to); await save(id, from, to, entries, exits);
+  }
+  const repeated = await run("2026-05-01", "2026-05-31");
+  await save(repeated, "2026-05-01", "2026-05-31", 10, 3);
+  await save(repeated, "2026-05-01", "2026-05-31", 0, 99, "200");
+  await pg.exec("UPDATE kpi_movimentos_mensais SET consultado_em='2027-03-01T12:00:00Z'");
+  const months = await readKpiCodeHistory(db, "100", new Date("2027-01-20T12:00:00Z"));
+  assert.equal(months.length, 12);
+  assert.equal(months[0].competencia, "2026-02-01");
+  assert.equal(months[11].competencia, "2027-01-01");
+  assert.deepEqual(months.map(row => row.categoria), ["So perda", "Queda", "Neutro", "Crescimento", "So ganho", null, null, null, null, null, null, "Queda"]);
+  assert.equal(months[2].entradas, 0);
+  assert.equal(months[2].parcial, false);
+  assert.deepEqual([months[3].entradas, months[3].saidas, months[3].saldo], [10, 3, 7]);
+  assert.equal(months[5].entradas, null);
+  assert.equal(months[5].parcial, null);
+  assert.equal(months[11].parcial, true);
+  const missing = await readKpiCodeHistory(db, "999", new Date("2027-01-20T12:00:00Z"));
+  assert.equal(missing.length, 12);
+  assert.ok(missing.every(row => row.categoria === null && row.entradas === null));
+});
+
+test("code history uses Fortaleza month boundaries and exposes partial or untraceable readings", async t => {
+  const { pg, db, run, save } = await setup(); t.after(() => pg.close());
+  const id = await run("2026-12-01", "2026-12-31"); await save(id, "2026-12-01", "2026-12-31", 2, 0);
+  const beforeMidnight = new Date("2027-01-01T02:59:59Z");
+  let months = await readKpiCodeHistory(db, "100", beforeMidnight);
+  assert.equal(months[0].competencia, "2026-01-01");
+  assert.equal(months[11].competencia, "2026-12-01");
+  await pg.exec("UPDATE kpi_movimentos_mensais SET consultado_em='2026-12-15T12:00:00Z'");
+  assert.equal((await readKpiCodeHistory(db, "100", beforeMidnight))[11].parcial, true);
+  await pg.exec("UPDATE kpi_movimentos_mensais SET consultado_em='2027-01-02T12:00:00Z'");
+  assert.equal((await readKpiCodeHistory(db, "100", beforeMidnight))[11].parcial, false);
+  await pg.query("UPDATE kpi_sync_runs SET status='failed' WHERE id=$1", [id]);
+  assert.equal((await readKpiCodeHistory(db, "100", beforeMidnight))[11].parcial, true);
+  await pg.exec("UPDATE kpi_movimentos_mensais SET sync_run_id=NULL, period_start_date=NULL, period_end_date=NULL");
+  assert.equal((await readKpiCodeHistory(db, "100", beforeMidnight))[11].parcial, true);
+  months = await readKpiCodeHistory(db, "100", new Date("2027-01-01T03:00:00Z"));
+  assert.equal(months[0].competencia, "2026-02-01");
+  assert.equal(months[11].competencia, "2027-01-01");
+});
+
+test("monthly dashboard and code history APIs enforce session, roles and validation and isolate run results", async t => {
   Object.assign(process.env, { DB_HOST:"localhost", DB_PORT:"5432", DB_NAME:"test", DB_USER:"test", DB_PASSWORD:"test",
     DB_RUNTIME_ROLE:"app_runtime", HOST:"localhost", PORT:"3000", PG_POOL_MAX:"1", APP_ORIGIN:"http://localhost:3000",
     AUTH_COOKIE_SECURE:"false", AUTH_SESSION_TTL_SECONDS:"1800" });
@@ -128,13 +183,27 @@ test("monthly dashboard API enforces session, roles and month validation and iso
     : db.query(sql,params)} as unknown as Pool;
   const app = Fastify(); t.after(() => app.close()); await app.register(cookie); registerKpiSyncRoutes(app,guarded);
   const url = "/api/kpi/monthly-dashboard?competence=2026-12-01";
+  const historyUrl = "/api/kpi/codes/100/history";
   assert.equal((await app.inject({url})).statusCode,401);
+  assert.equal((await app.inject({url:historyUrl})).statusCode,401);
   const headers = {cookie:"odontoart_session=test"};
   role = "VENDEDOR"; assert.equal((await app.inject({url,headers})).statusCode,403);
+  assert.equal((await app.inject({url:historyUrl,headers})).statusCode,403);
   for (role of ["ADMIN","SUPERVISOR","ASSISTENTE"]) {
     const response = await app.inject({url,headers}); assert.equal(response.statusCode,200,response.body);
     assert.equal(response.json().data.months.length,12);
+    const history = await app.inject({url:historyUrl,headers}); assert.equal(history.statusCode,200,history.body);
+    assert.equal(history.json().data.length,12);
+    const currentMonth = new Intl.DateTimeFormat("en-CA", {year:"numeric",month:"2-digit",timeZone:"America/Fortaleza"}).format(new Date());
+    assert.equal(history.json().data[11].competencia,`${currentMonth}-01`);
   }
+  for (const invalidUrl of [`${historyUrl}?competence=2020-01-01`, "/api/kpi/codes/%20/history"]) {
+    assert.equal((await app.inject({url:invalidUrl,headers})).statusCode,400);
+  }
+  assert.equal((await app.inject({url:`/api/kpi/codes/${"x".repeat(101)}/history`,headers})).statusCode,414);
+  const literalCode = await app.inject({url:"/api/kpi/codes/100%27%20OR%201%3D1/history",headers});
+  assert.equal(literalCode.statusCode,200,literalCode.body);
+  assert.ok(literalCode.json().data.every((row: {categoria:string|null}) => row.categoria === null));
   for (const query of ["competence=2026-12-15","competence=2026-02-30","competence=bad","competence=2026-12-01&unexpected=1"]) {
     assert.equal((await app.inject({url:`/api/kpi/monthly-dashboard?${query}`,headers})).statusCode,400);
   }

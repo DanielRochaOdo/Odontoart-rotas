@@ -4,7 +4,7 @@ import type { Pool } from "pg";
 import { z } from "zod";
 import { withTransaction } from "../transaction.js";
 import { requireAuthenticatedUser, requireSameOrigin } from "./auth.js";
-import { readKpiMonthlyDashboard } from "../kpiMonthly.js";
+import { readKpiCodeHistory, readKpiMonthlyDashboard } from "../kpiMonthly.js";
 
 const runIdSchema = z.object({ runId: z.uuid() }).strict();
 const startBodySchema = z.object({
@@ -41,6 +41,20 @@ class EmptyKpiCompanySetError extends Error {
 }
 
 export const registerKpiSyncRoutes = (app: FastifyInstance, database: Pool) => {
+  app.get("/api/kpi/codes/:codigo/history", async (request, reply) => {
+    const account = await requireAuthenticatedUser(request, reply, database);
+    if (!account) return;
+    if (!canReadKpi(account.role)) {
+      return reply.code(403).send({ code: "KPI_READ_FORBIDDEN", message: "Acesso restrito a supervisores e assistentes." });
+    }
+    const params = z.object({ codigo: z.string().trim().min(1).max(100) }).strict().safeParse(request.params);
+    const query = z.object({}).strict().safeParse(request.query);
+    if (!params.success || !query.success) {
+      return reply.code(400).send({ code: "INVALID_KPI_HISTORY_QUERY", message: "Informe um código válido, sem filtros de período, para consultar o histórico." });
+    }
+    return reply.send({ data: await readKpiCodeHistory(database, params.data.codigo, new Date()) });
+  });
+
   app.get("/api/kpi/monthly-dashboard", async (request, reply) => {
     const account = await requireAuthenticatedUser(request, reply, database);
     if (!account) return;

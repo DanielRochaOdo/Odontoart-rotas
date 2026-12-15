@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { useAuth } from "../context/AuthContext";
 import { formatDateBr, formatDateTimeBr } from "../lib/dateFormat";
 import KpiMonthlyCharts from "../components/KpiMonthlyCharts";
+import KpiCodeHistory from "../components/KpiCodeHistory";
 import { useKpiMonthlyDashboard } from "../hooks/useKpiMonthlyDashboard";
 import {
   fetchLatestKpiSyncRun,
@@ -1095,12 +1096,13 @@ export default function KPI() {
                       </button>
                     </th>
                   ))}
+                  <th scope="col" className="px-2 py-2 text-center font-semibold text-ink">Histórico</th>
                 </tr>
               </thead>
               <tbody>
                 {filteredCodeRows.length === 0 ? (
                   <tr>
-                    <td className="px-2 py-4 text-center text-xs text-ink/50" colSpan={6}>
+                    <td className="px-2 py-4 text-center text-xs text-ink/50" colSpan={7}>
                       Nenhum codigo encontrado.
                     </td>
                   </tr>
@@ -1113,6 +1115,7 @@ export default function KPI() {
                       <td className="px-2 py-2">{formatChartNumber(row.vendas)}</td>
                       <td className="px-2 py-2">{formatChartNumber(row.cancelamentos)}</td>
                       <td className={`px-2 py-2 font-semibold ${row.saldo >= 0 ? "text-emerald-700" : "text-red-600"}`}>{formatChartNumber(row.saldo)}</td>
+                      <td className="px-2 py-1 text-center"><KpiCodeHistory codigo={row.codigo} empresa={row.empresa} /></td>
                     </tr>
                   ))
                 )}
