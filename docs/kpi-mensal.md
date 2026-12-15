@@ -26,6 +26,18 @@ Os três gráficos ocupam a largura disponível nos cards, sem largura mínima f
 
 ## Implantação e validação
 
+### Histórico por código
+
+A coluna **Histórico**, em **Movimentação por código**, abre o histórico individual em um diálogo. O gráfico tem uma única linha, com meses no eixo horizontal e status no vertical; as cores dos pontos são as mesmas da evolução mensal por status. A consulta só acontece ao abrir o histórico.
+
+`GET /api/kpi/codes/:codigo/history` exige as mesmas permissões do KPI e retorna exatamente 12 competências em ordem cronológica, terminando no mês atual em `America/Fortaleza`. O endpoint não aceita filtros de período: alterar o mês selecionado na tela não altera essa janela. A consulta usa o registro de `kpi_movimentos_mensais` de cada competência, sem somar sincronizações ou repetir o status atual nos meses anteriores.
+
+Meses sem registro retornam valores nulos e interrompem a linha; **Neutro** continua sendo um status registrado, inclusive quando entradas e saídas são zero. Leituras incompletas ou sem cobertura comprovada são identificadas como parciais. O tooltip mostra o status, entradas, saídas, saldo, período e data de leitura. **Detalhes por mês** permite consultar os status também em texto. Falhas da consulta são exibidas no diálogo e registradas no console com o código consultado, sem reutilizar dados de outro código ou de uma abertura anterior.
+
+Essa funcionalidade não cria migration nem function SQL/Edge. Para publicar somente a API necessária ao histórico e verificar o resultado, siga [os comandos de atualização do histórico](kpi-historico-deploy.md).
+
+### Implantação original do KPI mensal
+
 Aplicar `021_kpi_monthly_periods.sql` pelo migrador existente antes de iniciar a API e o worker atualizados. A migration adiciona a cobertura do período, preenche-a a partir das execuções vinculadas quando conhecida e cria um índice para as leituras concluídas. Não reescreve migrations já aplicadas nem cria function SQL.
 
 `npm run test:kpi-monthly` verifica divisão mensal, ano bissexto, contagens inválidas, substituição, proteção da categoria atual, códigos compartilhados por filiais, filtro mensal, lacunas e posição mensal de vidas com base na data real do registro.

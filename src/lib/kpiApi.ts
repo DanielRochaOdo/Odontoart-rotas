@@ -1,4 +1,27 @@
 import { getNativeApi, postNativeApi } from "./nativeApi";
+import { z } from "zod";
+import { KPI_STATUS_SERIES } from "./kpiStatus";
+
+const kpiCodeHistoryMonthSchema = z.object({
+  competencia: z.iso.date(),
+  categoria: z.enum(KPI_STATUS_SERIES.map(status => status.category)).nullable(),
+  entradas: z.number().int().nonnegative().nullable(),
+  saidas: z.number().int().nonnegative().nullable(),
+  saldo: z.number().int().nullable(),
+  period_start_date: z.iso.date().nullable(),
+  period_end_date: z.iso.date().nullable(),
+  consultado_em: z.string().nullable(),
+  parcial: z.boolean().nullable(),
+});
+
+export type KpiCodeHistoryMonth = z.infer<typeof kpiCodeHistoryMonthSchema>;
+
+export const fetchKpiCodeHistory = async (codigo: string) => {
+  const response = await getNativeApi<{ data: unknown }>(`/api/kpi/codes/${encodeURIComponent(codigo)}/history`);
+  const parsed = z.array(kpiCodeHistoryMonthSchema).length(12).safeParse(response.data);
+  if (!parsed.success) throw new Error(`Histórico inválido para o código ${codigo}: ${parsed.error.message}`);
+  return parsed.data;
+};
 
 export type KpiSyncRun = {
   id: string;

@@ -2,17 +2,11 @@ import { Bar, BarChart, CartesianGrid, Legend, Line, LineChart, ResponsiveContai
 import { useState } from "react";
 import type { KpiMonthSummary } from "../lib/kpiApi";
 import { formatDateTimeBr } from "../lib/dateFormat";
+import { KPI_STATUS_SERIES as statusSeries } from "../lib/kpiStatus";
 
 const number = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 0 });
 const formatNumber = (value: number) => number.format(value);
 const months = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"];
-const statusSeries = [
-  { key: "so_perda", name: "Só perda", color: "#1f4e94" },
-  { key: "queda", name: "Queda", color: "#3a843f" },
-  { key: "crescimento", name: "Crescimento", color: "#ac4f23" },
-  { key: "so_ganho", name: "Só ganho", color: "#d9a337" },
-  { key: "neutro", name: "Neutro", color: "#7849d1" },
-] as const;
 
 type ChartRow = KpiMonthSummary & { mes: string; mesAno: string };
 type Series = { key: keyof ChartRow; name: string; color: string };
